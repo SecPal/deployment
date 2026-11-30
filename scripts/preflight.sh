@@ -43,6 +43,11 @@ fi
 git diff --check
 git diff --cached --check
 
+# Git hooks export the commit repository's context. Fixture Git commands must
+# resolve their own repositories so tests cannot write to the caller's index.
+mapfile -t git_local_environment < <(git rev-parse --local-env-vars)
+unset "${git_local_environment[@]}"
+
 python3 scripts/ci-cloud/workload-purity.py
 
 mapfile -d '' shell_files < <(find scripts tests -type f -name '*.sh' -print0 | sort -z)

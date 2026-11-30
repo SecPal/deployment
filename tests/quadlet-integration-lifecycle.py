@@ -406,15 +406,23 @@ class QuadletLifecycleContract(unittest.TestCase):
             lifecycle.verify_staged_image = mock.Mock()
             lifecycle.stage_cloud_image_alias = mock.Mock()
 
-            lifecycle.verify_and_stage_product(
-                "api",
-                f"ghcr.io/secpal/api@{digest}",
-                digest,
-                "SecPal/api",
-                "build.yml",
-                "b" * 40,
-                "secpal/api",
+            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": "/shared-runner-cache"}):
+                lifecycle.verify_and_stage_product(
+                    "api",
+                    f"ghcr.io/secpal/api@{digest}",
+                    digest,
+                    "SecPal/api",
+                    "build.yml",
+                    "b" * 40,
+                    "secpal/api",
+                )
+
+            verify_call = lifecycle.command.call_args_list[1]
+            self.assertEqual(
+                verify_call.kwargs["environment"]["XDG_CACHE_HOME"],
+                os.fspath(lifecycle.gh_config / "cache"),
             )
+            self.assertEqual(verify_call.args[0][1:3], ["attestation", "verify"])
 
             self.assertEqual(
                 lifecycle.cloud_diagnostic_stage.call_args_list,

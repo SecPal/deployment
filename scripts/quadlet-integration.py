@@ -2183,6 +2183,8 @@ class IntegrationLifecycle:
         gh_environment.update(
             {
                 "GH_CONFIG_DIR": os.fspath(self.gh_config),
+                # GitHub CLI keeps its Sigstore TUF cache outside GH_CONFIG_DIR.
+                "XDG_CACHE_HOME": os.fspath(self.gh_config / "cache"),
                 "GH_PROMPT_DISABLED": "1",
                 "GH_NO_UPDATE_NOTIFIER": "1",
                 "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
