@@ -79,13 +79,13 @@ def product_candidate(document, repo):
     return {"source_commit": commit, "run_id": run_id, "run_attempt": attempt}
 
 
-def registry_candidate(repo):
+def registry_candidate(repo, read):
     if repo == "SecPal/frontend":
-        for run in completed_frontend_runs(get, event=REGISTRY_EVENTS[repo]):
+        for run in completed_frontend_runs(read, event=REGISTRY_EVENTS[repo]):
             if run["conclusion"] == "success":
                 return product_candidate({"workflow_runs": [run]}, repo)
         raise ValueError("no successful frontend publication on main")
-    return product_candidate(get(registry_publications(repo)), repo)
+    return product_candidate(read(registry_publications(repo)), repo)
 
 
 def source_relationship(document):
@@ -118,7 +118,7 @@ def discover():
                 "frontend": LAB_FRONTEND_SOURCE_COMMIT}
     for name, commit in products.items():
         repo = f"SecPal/{name}"
-        publication = registry_candidate(repo)
+        publication = registry_candidate(repo, get)
         relationship = get(f"repos/{repo}/compare/{commit}...{publication['source_commit']}")
         result[name] = {**publication, "source_relationship": source_relationship(relationship)}
 

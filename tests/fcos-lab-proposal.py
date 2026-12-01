@@ -406,7 +406,8 @@ class ProposalContract(unittest.TestCase):
     def test_only_a_verified_single_file_commit_can_open_a_draft(self):
         tip = "9" * 40
         base_ref = {"object": {"sha": BASE}}
-        run = {"head_branch": "main", "event": "push", "conclusion": "success",
+        run = {"head_branch": "main", "event": "push", "status": "completed", "conclusion": "success",
+               "path": ".github/workflows/publish-container.yml",
                "head_repository": {"full_name": "SecPal/frontend"}, "head_sha": NEW.source,
                "id": PROPOSAL.run_id, "run_attempt": PROPOSAL.run_attempt}
         snapshot = proposed_file(SOURCE, PROPOSAL)
@@ -417,17 +418,23 @@ class ProposalContract(unittest.TestCase):
                       "commit": {"verification": {"verified": signed}}}
             with self.subTest(signed=signed), patch("fcos_lab_proposal.get", side_effect=[
                 base_ref, [{"head": {"ref": branch, "repo": {"full_name": "example/deployment"}}}],
-                {"workflow_runs": [run]}, {"status": "ahead"}, [{
+                {"workflow_runs": [dict(run, id=run["id"] + 1, status="in_progress", conclusion=None), run]},
+                {"status": "ahead"}, [{
                     "ref": "refs/heads/" + branch.replace(BASE, OLD.source), "object": {"sha": OLD.source},
                 }],
                 commit, snapshot, base_ref,
-            ]), patch("fcos_lab_proposal.write", side_effect=[base_ref, response, {"number": 99}]) as writer:
+            ]) as read, patch("fcos_lab_proposal.write", side_effect=[base_ref, response, {"number": 99}]) as writer:
                 if not signed:
                     with self.assertRaises(ValueError):
                         publish(PROPOSAL, BASE, SOURCE, token=WRITE_TOKEN)
                     self.assertEqual(writer.call_count, 2)
                     continue
                 self.assertEqual(publish(PROPOSAL, BASE, SOURCE, token=WRITE_TOKEN), "draft proposal #99 created")
+                self.assertEqual(
+                    read.call_args_list[2].args[0],
+                    "repos/SecPal/frontend/actions/workflows/publish-container.yml/runs"
+                    "?branch=main&event=push&per_page=100&page=1",
+                )
                 self.assertEqual([call.kwargs["token"] for call in writer.call_args_list], [WRITE_TOKEN] * 3)
                 ref, proposed, pr = [call.args for call in writer.call_args_list]
                 self.assertEqual(ref[2], {"ref": f"refs/heads/{branch}", "sha": BASE})
