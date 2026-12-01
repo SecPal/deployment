@@ -30,7 +30,7 @@ concurrency:
 jobs:
   auto-merge:
     # yamllint disable-line rule:line-length
-    uses: SecPal/.github/.github/workflows/reusable-dependabot-auto-merge.yml@0b21c3ef86eccea5e944ebf80d97e8307e793b5d # v1.1.6
+    uses: SecPal/.github/.github/workflows/reusable-dependabot-auto-merge.yml@918e6a85dc5472b8722bd8918b11175e6cebd447 # v1.1.8
     with:
       phase: "2"
       merge-method: squash
