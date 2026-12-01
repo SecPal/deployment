@@ -46,6 +46,7 @@ EXPECTED_FILES = {
     f"secpal-int-{INSTANCE}-api.container",
     f"secpal-int-{INSTANCE}-php-fpm.container",
     f"secpal-int-{INSTANCE}-fpm-socket.volume",
+    f"secpal-int-{INSTANCE}-global-identity-roots.volume",
     f"secpal-int-{INSTANCE}-application.network",
     f"secpal-int-{INSTANCE}-edge.network",
     f"secpal-int-{INSTANCE}-frontend.container",
@@ -357,10 +358,10 @@ class QuadletContract(unittest.TestCase):
         self.assertNotIn("Exec=", secrets_init)
         migrate = units[f"secpal-int-{INSTANCE}-migrate.container"]
         self.assertIn(
-            'Entrypoint=["php"]\n',
+            'Entrypoint=["/bin/sh","-c"]\n',
             migrate,
         )
-        self.assertIn("Exec=artisan migrate --force\n", migrate)
+        self.assertIn("Exec='php artisan migrate --force && exec php artisan identity:bootstrap integration-fixture 1 --force'\n", migrate)
         for role in ("secrets-init", "migrate"):
             with self.subTest(retained_oneshot=role):
                 unit = units[f"secpal-int-{INSTANCE}-{role}.container"]
@@ -600,6 +601,17 @@ class QuadletContract(unittest.TestCase):
         )
         self.assertEqual(sum("schedule:work" in text for text in units.values()), 1)
         self.assertEqual(sum("artisan migrate --force" in text for text in units.values()), 1)
+        root_directory = "/run/secpal/global-identity-roots"
+        root_volume = f"secpal-int-{INSTANCE}-global-identity-roots.volume"
+        for role in ROLE_SPECS:
+            body = units[f"secpal-int-{INSTANCE}-{role}.container"]
+            if role in {"migrate", "php-fpm", "worker-general"}:
+                self.assertIn(f"Environment=GLOBAL_IDENTITY_ROOT_DIRECTORY={root_directory}\n", body)
+                self.assertIn(f"Volume={root_volume}:{root_directory}:ro\n", body)
+            elif role == "secrets-init":
+                self.assertIn(f"Volume={root_volume}:{root_directory}\n", body)
+            else:
+                self.assertNotIn(root_directory, body)
         expected_processes = {
             "worker-general": (
                 "php artisan queue:work --queue=merkle,opentimestamp,default "
@@ -659,7 +671,7 @@ class QuadletContract(unittest.TestCase):
 
         migrate = units[f"secpal-int-{INSTANCE}-migrate.container"]
         self.assertIn(
-            "Exec=php artisan migrate --force",
+            "Exec='php artisan migrate --force && exec php artisan identity:bootstrap integration-fixture 1 --force'",
             migrate,
         )
         self.assertIn(
@@ -1013,11 +1025,9 @@ class QuadletContract(unittest.TestCase):
         )
         self.assert_effective_podman_entrypoint(
             starts["migrate"],
-            ["php"],
+            ["/bin/sh", "-c"],
         )
-        self.assertTrue(
-            starts["migrate"].endswith(" artisan migrate --force")
-        )
+        self.assertIn("php artisan migrate --force && exec php artisan identity:bootstrap integration-fixture 1 --force", starts["migrate"])
         api_start = next(
             line
             for line in generated.splitlines()

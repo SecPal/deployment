@@ -41,8 +41,10 @@ material when processing those jobs.
 The two consumers authenticate every non-retired registry envelope with
 the API's wrapper under its shared registry lease before starting their
 existing commands. The check requires a complete write-active registry and
-the exact version referenced by each envelope. During a partial rewrap,
-both root versions may be required. Directory access, envelope
+the exact version referenced by each envelope. The approved rewrap
+checkpoint may also admit its staged target before the first envelope
+references it. During a partial rewrap both root versions may be required.
+Other versions stay in external custody. Directory access, envelope
 authentication, or a required root failure prevents the consumer process
 from starting. The journal and its signing authority stay outside the
 product role mounts.
@@ -54,10 +56,13 @@ Provision the initial root through the approved custody path and run
 operation. The command verifies an existing registry against the requested
 root. Any failure stops the procedure. Verify the approved API and worker
 images with the exact read-only delivery before admitting their startup.
-When changing a directory bind mount for rotation, stop both consumers
-before the custodian replaces the deployed directory. Start them with
-the verified root set that includes the new and still-needed versions
-before rewrapping. An approved root-aware PHP-FPM release is required
+Start the approved root rotation operation with the current root set to
+record its rewrap checkpoint. When changing a directory bind mount, stop
+both consumers before the custodian replaces the deployed directory.
+Start them with the staged target and still-referenced versions before
+rewrapping. Remove retired, unreferenced versions from the consumer
+delivery after verification and retain them in external custody as required
+for recovery. An approved root-aware PHP-FPM release is required
 for this composition. Follow the existing OCI acceptance and pin
 procedure before any target change.
 

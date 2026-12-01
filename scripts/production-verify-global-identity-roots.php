@@ -5,8 +5,10 @@
 declare(strict_types=1);
 
 use App\Contracts\GlobalIdentityKeyWrapper;
+use App\Models\GlobalIdentityRotation;
 use App\Models\GlobalIdentityWorkingKey;
 use App\Services\GlobalIdentity\GlobalIdentityKeyReference;
+use App\Services\GlobalIdentity\GlobalIdentityRotationKind;
 use App\Services\GlobalIdentity\GlobalIdentityWorkingKeyContext;
 use App\Services\GlobalIdentity\GlobalIdentityWorkingKeyPurpose;
 use App\Services\GlobalIdentity\GlobalIdentityWorkingKeyRegistry;
@@ -30,6 +32,7 @@ function verifyGlobalIdentityRootDelivery(string $directory): void
         throw new RuntimeException('Invalid Global Identity root directory metadata.');
     }
 
+    $delivered = [];
     foreach (new FilesystemIterator($directory) as $entry) {
         $metadata = @lstat($entry->getPathname());
         $reference = explode('.', $entry->getFilename());
@@ -44,12 +47,14 @@ function verifyGlobalIdentityRootDelivery(string $directory): void
             throw new RuntimeException('Invalid Global Identity root file metadata.');
         }
         new GlobalIdentityKeyReference($reference[0], (int) $reference[1]);
+        $delivered[$entry->getFilename()] = true;
     }
 
     $registry = app(GlobalIdentityWorkingKeyRegistry::class);
     $wrapper = app(GlobalIdentityKeyWrapper::class);
-    $registry->withReadLease(static function () use ($wrapper): void {
+    $registry->withReadLease(static function () use ($wrapper, $delivered): void {
         $active = [];
+        $approved = [];
         $envelopes = GlobalIdentityWorkingKey::envelopeQuery()
             ->addSelect('purpose')
             ->where('state', '!=', GlobalIdentityWorkingKey::RETIRED)->cursor();
@@ -60,6 +65,7 @@ function verifyGlobalIdentityRootDelivery(string $directory): void
             if ($row->algorithm !== $purpose->algorithm() || $nonce === false || $ciphertext === false) {
                 throw new RuntimeException('Invalid Global Identity working-key envelope.');
             }
+            $approved["{$row->root_id}.{$row->root_version}.key"] = true;
             $workingKey = $wrapper->unwrap(new WrappedGlobalIdentityKey(
                 $row->wrapping_format_version,
                 $row->wrapping_algorithm,
@@ -81,6 +87,23 @@ function verifyGlobalIdentityRootDelivery(string $directory): void
                 array_column($active, 'value'),
             ) !== []) {
             throw new RuntimeException('Global Identity working-key registry is incomplete.');
+        }
+
+        // A custody operator can stage the target before the first rewrap.
+        // Only a checkpoint created by the approved rotation operation adds
+        // that target to the runtime delivery set.
+        $staged = GlobalIdentityRotation::query()
+            ->where('scope->kind', GlobalIdentityRotationKind::Root->value)
+            ->where(static fn ($query) => $query->where('phase', 'rewrap')
+                ->orWhere(static fn ($query) => $query->where('phase', 'paused')
+                    ->where('resume_phase', 'rewrap')))
+            ->get();
+        foreach ($staged as $rotation) {
+            $target = new GlobalIdentityKeyReference($rotation->scope['to_id'], $rotation->scope['to_version']);
+            $approved["{$target->id}.{$target->version}.key"] = true;
+        }
+        if (array_diff_key($delivered, $approved) !== []) {
+            throw new RuntimeException('Global Identity root delivery contains an unapproved version.');
         }
     });
 }

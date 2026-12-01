@@ -32,6 +32,36 @@ require_metadata() {
   fi
 }
 
+prepare_identity_fixture() {
+  identity_directory="${SECPAL_FIXTURE_IDENTITY_ROOTS:-}"
+  if [ -z "$identity_directory" ]; then
+    return
+  fi
+  if [ "$identity_directory" != /run/secpal/global-identity-roots ] ||
+    [ ! -d "$identity_directory" ] || [ -L "$identity_directory" ]; then
+    fail
+  fi
+  # On retry the consumer owns the sealed directory. The API bootstrap
+  # validates the file as that consumer before the fixture starts.
+  if [ "$(stat -c '%u:%g:%a' "$identity_directory")" = "$API_UID:$API_GID:500" ]; then
+    return
+  fi
+  identity_key="$identity_directory/integration-fixture.1.key"
+  if [ ! -e "$identity_key" ] && [ ! -L "$identity_key" ]; then
+    identity_stage="$(mktemp "$identity_directory/.root.XXXXXX")"
+    php -r 'fwrite(STDOUT, random_bytes(32));' >"$identity_stage"
+    chown "$API_UID:$API_GID" "$identity_stage"
+    chmod 0400 "$identity_stage"
+    mv -n -- "$identity_stage" "$identity_key"
+  fi
+  require_metadata "$identity_key" "$API_UID" "$API_GID" 400
+  if [ "$(stat -c '%s:%h' "$identity_key")" != 32:1 ]; then
+    fail
+  fi
+  chmod 0500 "$identity_directory"
+  chown "$API_UID:$API_GID" "$identity_directory"
+}
+
 prepare_fpm_delivery() {
   SECPAL_DELIVERY_SOURCE="${1:-}" php <<'PHP'
 <?php
@@ -144,6 +174,8 @@ if [ -L "$PRIVATE_STORAGE_DIR" ] || [ ! -d "$PRIVATE_STORAGE_DIR" ] ||
   [ "$(stat -c '%a' "$PRIVATE_STORAGE_DIR")" != 750 ]; then
   fail
 fi
+
+prepare_identity_fixture
 
 present=0
 for name in app-key postgres-password tenant-kek; do

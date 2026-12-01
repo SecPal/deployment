@@ -381,7 +381,7 @@ def build(
             INTEGRATION["validate_port"](str(https_port))
     prefix = f"secpal-int-{instance}"
     root = Path("/var/lib/secpal-application-poc") / instance
-    base = INTEGRATION["build_units"](instance, port, root)
+    base = INTEGRATION["build_units"](instance, port, root, synthetic_identity=False)
     units = {}
     for name, content in base.items():
         role_file = name.removeprefix(f"{prefix}-")

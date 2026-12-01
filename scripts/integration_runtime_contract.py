@@ -87,7 +87,13 @@ POSTGRES_FIXTURE = PostgresFixtureIdentity(
     volume_target="/var/lib/postgresql",
 )
 INTERNAL_NETWORKS = ("application", "edge")
-VOLUME_NAMES = ("secrets", "private-storage", "postgres", "fpm-socket")
+IDENTITY_ROOT_VOLUME = "global-identity-roots"
+IDENTITY_ROOT_DIRECTORY = "/run/secpal/global-identity-roots"
+IDENTITY_ROOT_ROLES = ("migrate", "php-fpm", "worker-general")
+IDENTITY_FIXTURE_MIGRATION = (
+    "php artisan migrate --force && exec php artisan identity:bootstrap integration-fixture 1 --force"
+)
+VOLUME_NAMES = ("secrets", "private-storage", "postgres", "fpm-socket", IDENTITY_ROOT_VOLUME)
 PRIVATE_STORAGE_MODE = 0o640
 CONTAINER_PIDS_LIMIT = 512
 CONTAINER_STOP_TIMEOUT = 30
@@ -258,7 +264,7 @@ class ExecutionSpec:
             not tokens
             or any(
                 not isinstance(token, str)
-                or (re.fullmatch(r"[A-Za-z0-9_./,:=-]+", token) is None and token not in {FPM_START_COMMAND, "daemon off;"})
+                or (re.fullmatch(r"[A-Za-z0-9_./,:=-]+", token) is None and token not in {FPM_START_COMMAND, IDENTITY_FIXTURE_MIGRATION, "daemon off;"})
                 for token in tokens
             )
         ):
@@ -475,6 +481,17 @@ def role_execution_spec(
     if role == "postgres" and failure_case == "dependency":
         return DEPENDENCY_FAILURE_EXECUTION_SPEC
     return ROLE_EXECUTION_SPECS.get(role)
+
+
+def integration_execution_spec(
+    role: str, failure_case: str | None = None, *, cloud: bool = False
+) -> ExecutionSpec | None:
+    if role == "migrate" and failure_case != "migration":
+        entrypoint = ("/bin/sh", "-c") if cloud else (
+            "/bin/sh", "/run/secpal/quadlet-oneshot-entrypoint.sh", "/bin/sh", "-c"
+        )
+        return ExecutionSpec(entrypoint, (IDENTITY_FIXTURE_MIGRATION,))
+    return role_execution_spec(role, failure_case)
 
 
 def tmpfs_mounts(role: str) -> list[str]:

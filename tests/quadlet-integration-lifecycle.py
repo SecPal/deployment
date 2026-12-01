@@ -2728,6 +2728,7 @@ class QuadletLifecycleContract(unittest.TestCase):
                 "secpal-int-contract01-private-storage-volume.service",
                 "secpal-int-contract01-postgres-volume.service",
                 "secpal-int-contract01-fpm-socket-volume.service",
+                "secpal-int-contract01-global-identity-roots-volume.service",
             )
             self.assertTrue(
                 any(
@@ -2740,7 +2741,7 @@ class QuadletLifecycleContract(unittest.TestCase):
                 self.assertIn(f"secpal-int-contract01-{role}", flattened)
             for name in ("application", "edge"):
                 self.assertIn(f"podman network rm secpal-int-contract01-{name}", flattened)
-            for name in ("secrets", "private-storage", "postgres"):
+            for name in ("secrets", "private-storage", "postgres", "global-identity-roots"):
                 self.assertIn(f"podman volume rm secpal-int-contract01-{name}", flattened)
             self.assertIn("localhost/secpal-integration-gateway-contract01:2.10.2", flattened)
             self.assertNotIn("prune", flattened)
@@ -3598,7 +3599,7 @@ class QuadletLifecycleContract(unittest.TestCase):
             self.module.validate_container_health({"Config": {}}, contract)
 
     def test_effective_scheduler_execution_is_exact(self) -> None:
-        contract = self.module.role_execution_spec("scheduler")
+        contract = self.module.integration_execution_spec("scheduler")
         valid = {
             "Config": {
                 "Entrypoint": [
@@ -3668,7 +3669,7 @@ class QuadletLifecycleContract(unittest.TestCase):
                         lifecycle._validate_effective_container("scheduler", candidate)
             execution.assert_called_once_with(
                 details,
-                self.module.role_execution_spec("scheduler"),
+                self.module.integration_execution_spec("scheduler"),
             )
 
     def test_effective_health_service_requires_notify_readiness(self) -> None:
