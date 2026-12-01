@@ -32,6 +32,7 @@ hash='[a-f0-9]{64}'
 roles=(api php-fpm frontend worker-general worker-hash-chain scheduler postgres gateway crowdsec spoa)
 backend_roles=(api php-fpm worker-general worker-hash-chain scheduler)
 api_image=ghcr.io/secpal/api
+hotfix_source=''
 request_transport=registry
 archive_max=150000000
 
@@ -461,7 +462,10 @@ verify_archived_frontend() {
 }
 
 verify_signature() {
-    local subject=$1 bundle=$2 publisher=$3 product=$4 version expected_hash
+    local subject=$1 bundle=$2 publisher=$3 product=$4 version expected_hash source_ref=refs/heads/main
+    if [[ $product == api && -n $hotfix_source && $publisher == "$hotfix_source" ]]; then
+        source_ref=refs/heads/security/deployment-93-openssl
+    fi
     expected_hash=$(awk -v platform="$platform" '$1 == platform { print $2 }' "$peer/gh-binary-sha256.txt") || return 1
     [[ $expected_hash =~ ^$hash$ && $(sha256sum < "$peer/gh") == "$expected_hash  -" ]] || return 1
     version=$("$peer/gh" --version) || return 1
@@ -470,7 +474,7 @@ verify_signature() {
         GH_NO_UPDATE_NOTIFIER=1 GH_NO_EXTENSION_UPDATE_NOTIFIER=1 GH_TELEMETRY=false timeout 120 \
         "$peer/gh" attestation verify "$subject" --bundle "$bundle" \
         --repo "SecPal/$product" --signer-workflow "SecPal/$product/.github/workflows/publish-container.yml" \
-        --source-ref refs/heads/main --source-digest "$publisher" --signer-digest "$publisher" \
+        --source-ref "$source_ref" --source-digest "$publisher" --signer-digest "$publisher" \
         --deny-self-hosted-runners --hostname github.com > /dev/null 2>&1
 }
 
@@ -808,6 +812,9 @@ prepare_backend() {
         backend_expiry "$expires" &&
         singleton_roles && snapshot=$(backend_step database-snapshot backend_database) &&
         rollback=$(backend_step compatibility-evidence backend_compatibility "${previous_values[1]}" "$pair") || return 1
+    if [[ -n $hotfix_source && $publisher == "$hotfix_source" ]]; then
+        [[ ${previous_values[0]} == abb3bed3db54aa20335e054342ffa5f55b09b1be && $rollback != '{'* ]] || return 1
+    fi
     if [[ $rollback == '{'* ]]; then
         migration=$(jq -ec '.migration' <<< "$rollback") &&
             postgres=$(backend_step database-snapshot backend_postgres_identity) || return 1

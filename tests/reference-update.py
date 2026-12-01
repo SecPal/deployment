@@ -20,8 +20,8 @@ from reference_runtime import Container, apply, lanepaths, render_api_release, r
 
 class ReferenceContract(unittest.TestCase):
     def test_qualified_migration_binds_both_database_states_and_backward_evidence(self):
-        previous = SimpleNamespace(pair="sha256:" + "a" * 64)
-        candidate = SimpleNamespace(pair="sha256:" + "b" * 64)
+        previous = SimpleNamespace(source="a" * 40, pair="sha256:" + "a" * 64)
+        candidate = SimpleNamespace(source="b" * 40, pair="sha256:" + "b" * 64)
         database = {"schema": "1" * 64, "ledger": "2" * 64}
         advanced = {"schema": "3" * 64, "ledger": "4" * 64}
         record = {
@@ -40,6 +40,11 @@ class ReferenceContract(unittest.TestCase):
 
         self.assertEqual(validate(record), advanced)
         self.assertEqual(validate(record, advanced), advanced)
+        with (patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", candidate.source),
+              patch("fcos_lab_rollout_adapter.HOTFIX_BASELINE", previous.source),
+              self.assertRaisesRegex(ValueError, "schema-free predecessor")):
+            validate(record)
+
         for invalid in (
             dict(record, rollback=None),
             dict(record, ledger="9" * 64),

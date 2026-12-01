@@ -27,6 +27,46 @@ SOURCE = "7" * 40
 
 
 class AdapterContract(unittest.TestCase):
+    def test_api_hotfix_ref_is_bound_to_one_exact_source_and_never_used_for_frontend(self):
+        from fcos_lab_rollout_adapter import HOTFIX_BASELINE, api_ancestry_source, publisher_branch, verify_attestation
+
+        with patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", SOURCE):
+            self.assertEqual(publisher_branch("api", SOURCE), "security/deployment-93-openssl")
+            self.assertEqual(publisher_branch("api", "a" * 40), "main")
+            self.assertEqual(publisher_branch("frontend", SOURCE), "main")
+            self.assertEqual(api_ancestry_source(SOURCE), HOTFIX_BASELINE)
+            self.assertEqual(api_ancestry_source("a" * 40), "a" * 40)
+            with patch("fcos_lab_rollout_adapter.subprocess.run") as run:
+                verify_attestation("gh", "proof", "bundle", SOURCE, {}, "api")
+                args = run.call_args.args[0]
+                self.assertEqual(args[args.index("--source-ref") + 1],
+                                 "refs/heads/security/deployment-93-openssl")
+                for flag in ("--source-digest", "--signer-digest"):
+                    self.assertEqual(args[args.index(flag) + 1], SOURCE)
+                self.assertIn("--deny-self-hosted-runners", args)
+
+    def test_protected_hotfix_scope_is_rechecked_outside_the_publisher(self):
+        from fcos_lab_rollout_adapter import HOTFIX_BASELINE, HOTFIX_BRANCH, hotfix_head
+
+        branch = {"name": HOTFIX_BRANCH, "protected": True, "commit": {
+            "sha": SOURCE, "commit": {"verification": {"verified": True}},
+        }}
+        files = [{"filename": name, "status": "modified"} for name in (
+            "docker/nginx/Containerfile", "docker/php-fpm/Containerfile", "docker/sqlite/build.sh",
+        )] + [{"filename": ".github/scripts/native-ci.py", "status": "modified"}]
+        comparison = {"status": "ahead", "ahead_by": 1, "behind_by": 0, "files": files,
+                      "merge_base_commit": {"sha": HOTFIX_BASELINE}}
+        with patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", SOURCE):
+            with patch("fcos_lab_rollout_adapter.github_json", side_effect=[branch, comparison]):
+                self.assertEqual(hotfix_head("gh"), SOURCE)
+            outside_scope = dict(comparison, files=files + [{"filename": "routes/api.php", "status": "modified"}])
+            with (patch("fcos_lab_rollout_adapter.github_json", side_effect=[branch, outside_scope]),
+                  self.assertRaisesRegex(ValueError, "hotfix changed files outside")):
+                hotfix_head("gh")
+            with (patch("fcos_lab_rollout_adapter.github_json", return_value=dict(branch, protected=False)),
+                  self.assertRaisesRegex(ValueError, "protected API hotfix head")):
+                hotfix_head("gh")
+
     def test_missing_retained_predecessor_cannot_fall_back_to_actions(self):
         from fcos_lab_rollout_adapter import FRONTEND_ARCHIVE, verified_frontend_archive
 

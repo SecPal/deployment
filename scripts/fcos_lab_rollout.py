@@ -330,7 +330,7 @@ def command_adapter(executable, state_directory=None):
 
 
 def admit_archived_api_only(repo, release, previous, protected_main):
-    from fcos_lab_rollout_adapter import API_ARCHIVE, Backend
+    from fcos_lab_rollout_adapter import API_ARCHIVE, HOTFIX_BASELINE, HOTFIX_BRANCH, Backend, publisher_branch
 
     git(repo, "merge-base", "--is-ancestor", previous.revision, release.revision)
     git(repo, "merge-base", "--is-ancestor", release.revision, protected_main.revision)
@@ -348,6 +348,8 @@ def admit_archived_api_only(repo, release, previous, protected_main):
     if (candidate.transport != API_ARCHIVE or not candidate.compatibility or candidate.source == baseline.source
             or candidate.pair == baseline.pair or candidate.fpm == baseline.fpm or candidate.nginx == baseline.nginx):
         raise RolloutError("API candidate lacks an exact archived pair and native compatibility")
+    if publisher_branch("api", candidate.source) == HOTFIX_BRANCH and baseline.source != HOTFIX_BASELINE:
+        raise RolloutError("API hotfix does not match the enrolled predecessor source")
 
 
 def fetch_release(directory):
@@ -457,7 +459,10 @@ def main():
 
                 def begin(release, previous):
                     from fcos_lab_discovery import protected_source
-                    from fcos_lab_rollout_adapter import API_ARCHIVE, FRONTEND_ARCHIVE, TOOLS, Backend, Frontend
+                    from fcos_lab_rollout_adapter import (
+                        API_ARCHIVE, FRONTEND_ARCHIVE, HOTFIX_BRANCH, TOOLS, Backend, Frontend,
+                        hotfix_head, publisher_branch,
+                    )
 
                     try:
                         before = git(repository, "show", f"{previous.revision}:{RUNTIME_SOURCE}").decode()
@@ -465,9 +470,14 @@ def main():
                         for product, parse, archive in (("frontend", Frontend, FRONTEND_ARCHIVE),
                                                         ("api", Backend, API_ARCHIVE)):
                             candidate = parse.from_source(after)
-                            if (candidate != parse.from_source(before) and candidate.transport == archive
-                                    and protected_source(product, TOOLS / "gh") != candidate.source):
-                                raise SupersededRelease(f"FCOS Lab {product}: protected main superseded the pending release")
+                            if candidate == parse.from_source(before) or candidate.transport != archive:
+                                continue
+                            if publisher_branch(product, candidate.source) == HOTFIX_BRANCH:
+                                head = hotfix_head(TOOLS / "gh")
+                            else:
+                                head = protected_source(product, TOOLS / "gh")
+                            if head != candidate.source:
+                                raise SupersededRelease(f"FCOS Lab {product}: protected source superseded the pending release")
                     except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
                         raise RolloutError("FCOS Lab protected candidate source could not be rechecked") from None
 
