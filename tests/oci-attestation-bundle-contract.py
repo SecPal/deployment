@@ -351,12 +351,13 @@ class OciAttestationBundleContractTest(unittest.TestCase):
         self.assertEqual(opener.open.call_count, 2)
 
     def test_runtime_pair_binding_and_expiry_fail_closed(self) -> None:
-        from datetime import datetime, timezone
+        from datetime import datetime, timedelta
         fetcher = load_fetcher()
-        body = {"source": {"repository": "https://github.com/SecPal/api", "commit": "30a326d6c2e32a9e1251d75bfe603b3026babfc1"},
-                "images": {"php-fpm": {"reference": "ghcr.io/secpal/api@sha256:e6bd9bb7608298e2d4ac807883cbb378d58134025a9b5e8dbec88af919112024"},
-                           "nginx": {"reference": "ghcr.io/secpal/api@sha256:4bfeca7ead5436c5c4b9d51823d2438be91e5f88c25d07b8695a0a5c614a8b90"}}}
-        now = datetime(2026, 11, 11, tzinfo=timezone.utc)
+        body = {"source": {"repository": "https://github.com/SecPal/api", "commit": fetcher.API_SOURCE_COMMIT},
+                "images": {"php-fpm": {"reference": fetcher.PHP_FPM_IMAGE},
+                           "nginx": {"reference": fetcher.API_IMAGE}}}
+        expiry = datetime.fromisoformat(fetcher.API_VEX_EXPIRES_AT)
+        now = expiry - timedelta(seconds=1)
         malformed = json.loads(json.dumps(body))
         malformed["images"] = {"php-fpm": None, "nginx": None}
         with self.assertRaises(ValueError):
@@ -367,12 +368,12 @@ class OciAttestationBundleContractTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             fetcher._validate_runtime_pair(json_bytes(changed), now)
         with self.assertRaises(ValueError):
-            fetcher._validate_runtime_pair(json_bytes(body), datetime(2026, 11, 23, tzinfo=timezone.utc))
+            fetcher._validate_runtime_pair(json_bytes(body), expiry)
 
     def test_isolated_fixture_pair_keeps_exact_binding_after_publication_expiry(self) -> None:
-        from datetime import datetime, timezone
+        from datetime import datetime
         fetcher = load_fetcher()
-        expired = datetime(2026, 11, 24, tzinfo=timezone.utc)
+        expired = datetime.fromisoformat(fetcher.API_VEX_EXPIRES_AT)
         body = {
             "source": {"repository": "https://github.com/SecPal/api", "commit": fetcher.API_SOURCE_COMMIT},
             "images": {"php-fpm": {"reference": fetcher.PHP_FPM_IMAGE},

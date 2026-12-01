@@ -10,7 +10,7 @@ StartLimitIntervalSec=60
 StartLimitBurst=3
 [Container]
 ContainerName=secpal-php-fpm
-Image=ghcr.io/secpal/api@sha256:e6bd9bb7608298e2d4ac807883cbb378d58134025a9b5e8dbec88af919112024
+Image=ghcr.io/secpal/api@sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e
 Pull=never
 User=10001
 Group=10001

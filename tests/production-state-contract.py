@@ -308,8 +308,8 @@ class ProductionStateContractTest(unittest.TestCase):
         fpm = units["secpal-php-fpm.container"]
         http = units["secpal-api.container"]
         http_container = http.split("[Container]\n", 1)[1].split("[Service]\n", 1)[0]
-        self.assertIn("Image=ghcr.io/secpal/api@sha256:e6bd9bb7608298e2d4ac807883cbb378d58134025a9b5e8dbec88af919112024", fpm)
-        self.assertIn("Image=ghcr.io/secpal/api@sha256:4bfeca7ead5436c5c4b9d51823d2438be91e5f88c25d07b8695a0a5c614a8b90", http)
+        self.assertIn("Image=" + self.renderer.PHP_FPM_IMAGE, fpm)
+        self.assertIn("Image=" + self.renderer.NGINX_IMAGE, http)
         self.assertIn("Requires=secpal-php-fpm.service", http)
         self.assertIn("Requires=secpal-migrate.service", fpm)
         self.assertIn("Volume=secpal-fpm.volume:/run/secpal-fpm:rw,z,U", fpm)
@@ -324,7 +324,7 @@ class ProductionStateContractTest(unittest.TestCase):
             self.assertNotIn(forbidden, http_container)
         for role in ("migrate", "scheduler", "worker-general", "worker-hash-chain"):
             unit = units[f"secpal-{role}.container"]
-            self.assertIn("Image=ghcr.io/secpal/api@sha256:e6bd9bb7608298e2d4ac807883cbb378d58134025a9b5e8dbec88af919112024", unit)
+            self.assertIn("Image=" + self.renderer.PHP_FPM_IMAGE, unit)
             self.assertIn("StopSignal=SIGTERM", unit)
             self.assertNotIn("/run/secpal-fpm", unit)
             self.assertNotIn("destination=/config", unit)

@@ -31,8 +31,8 @@ MAX_OUTPUT = 256 * 1024
 # Trusted-control copies of the canonical #126 image contract. Agreement with
 # integration_runtime_contract.py is executable repository evidence; target
 # bytes are not imported as admission authority on the guest.
-API_DIGEST = "sha256:4bfeca7ead5436c5c4b9d51823d2438be91e5f88c25d07b8695a0a5c614a8b90"
-PHP_FPM_DIGEST = "sha256:e6bd9bb7608298e2d4ac807883cbb378d58134025a9b5e8dbec88af919112024"
+API_DIGEST = "sha256:d801509d2c7cb4d5ab78314484560b19261548395c71361cf1d7f3edcaf6ec69"
+PHP_FPM_DIGEST = "sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e"
 FRONTEND_DIGEST = "sha256:d893b3b5fc3861485f56460e85ba29e7e221cda0a729a192d3749c4c85a7342f"
 POSTGRES_DIGEST = "sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af"
 CHECKOUT = Path("/home/secpal-ci/deployment-target")

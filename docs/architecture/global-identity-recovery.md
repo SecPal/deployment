@@ -129,8 +129,17 @@ Actions attestation][mount-candidate]. The startup check ran as UID and GID
 restart, a partial root rewrap with both versions and the completed rewrap.
 It refused startup before bootstrap and with a missing mount, an empty
 directory, either required version missing, substituted 32-byte files, or
-a wrong file length. The checked production image pin needs a separately
-published and admitted root-aware API release.
+a wrong file length.
+
+The verified published pair is pinned in the [runtime contract](../api-image-consumption.md).
+The startup gate was repeated as UID and GID `10001` on PostgreSQL 18.6 with
+the registry-pulled AMD64 PHP-FPM manifest
+`sha256:e517abfe222212a5fb1231b64560bb8e9139951d40c17d137ca42949c727c162`
+from protected API `73bc8d6f46170a772e533ee615075b4f16574045`. Bootstrap,
+restart, the mixed-version registry, and the final root passed. Absent and
+empty mounts, an uninitialized registry, missing previous root material,
+substituted material and a malformed root failed closed with exit `78`.
+The fixture removed its private database, network and synthetic root files.
 
 Exercise a fresh provision and restart in an authorized isolated environment.
 Take and restore separate backups before rotation, while the registry contains
