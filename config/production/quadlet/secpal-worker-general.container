@@ -53,7 +53,11 @@ Environment=SESSION_DOMAIN=
 Environment=SESSION_SECURE_COOKIE=true
 Environment=SESSION_HTTP_ONLY=true
 Environment=SESSION_SAME_SITE=lax
-Exec=php artisan queue:work --queue=merkle,opentimestamp,default --sleep=1 --tries=3 --timeout=90
+Environment=GLOBAL_IDENTITY_ROOT_DIRECTORY=/run/secpal/global-identity-roots
+Mount=type=bind,source=/run/secpal/secrets/global-identity-roots,target=/run/secpal/global-identity-roots,ro=true
+Mount=type=bind,source=/srv/secpal/config/runtime/production-verify-global-identity-roots.php,target=/run/secpal/bootstrap/production-verify-global-identity-roots.php,ro=true
+Entrypoint=["/bin/sh","-c"]
+Exec='php /run/secpal/bootstrap/production-verify-global-identity-roots.php && exec docker-php-entrypoint php artisan queue:work --queue=merkle,opentimestamp,default --sleep=1 --tries=3 --timeout=90'
 Mount=type=bind,source=/srv/secpal/config/php/99-secpal-secrets.ini,target=/usr/local/etc/php/conf.d/99-secpal-secrets.ini,ro=true
 Mount=type=bind,source=/srv/secpal/config/runtime/production-secret-bootstrap.php,target=/run/secpal/bootstrap/production-secret-bootstrap.php,ro=true
 Mount=type=bind,source=/run/secpal/secrets/api/app-key,target=/run/secpal/secrets/api/app-key,ro=true

@@ -39,6 +39,8 @@ EXPECTED_OBJECTS = {
     "app_key",
     "app_previous_keys",
     "tenant_kek",
+    "global_identity_root_keys",
+    "global_identity_terminal_journal",
     "postgresql_credentials",
     "postgresql_transport_material",
     "external_service_credentials",
@@ -271,6 +273,35 @@ class ProductionStateContractTest(unittest.TestCase):
                     "/usr/local/libexec/secpal/production-state ",
                     text,
                 )
+
+    def test_only_identity_consumers_mount_and_authenticate_root_delivery(self) -> None:
+        units = self.renderer.build_units(self.contract)
+        roots = self.contract["objects"]["global_identity_root_keys"]
+        journal = self.contract["objects"]["global_identity_terminal_journal"]
+        consumers = {"php-fpm", "worker-general"}
+        self.assertEqual(set(roots["consumers"]), consumers)
+        self.assertEqual(journal["consumers"], [])
+        self.assertTrue(journal["restore_required"])
+        for role in API_ROLES | {"api", "frontend"}:
+            with self.subTest(role=role):
+                unit = units[f"secpal-{role}.container"]
+                self.assertNotIn(journal["location"], unit)
+                root_mount = (
+                    "Mount=type=bind,source=/run/secpal/secrets/global-identity-roots,"
+                    "target=/run/secpal/global-identity-roots,ro=true"
+                )
+                if role in consumers:
+                    self.assertIn(root_mount, unit)
+                    self.assertIn(
+                        "Environment=GLOBAL_IDENTITY_ROOT_DIRECTORY=/run/secpal/global-identity-roots\n",
+                        unit,
+                    )
+                    self.assertIn(
+                        "php /run/secpal/bootstrap/production-verify-global-identity-roots.php && ",
+                        unit,
+                    )
+                else:
+                    self.assertNotIn("global-identity-roots", unit)
 
     def test_accepted_fpm_nginx_pair_preserves_private_boundary(self) -> None:
         units = self.renderer.build_units(self.contract)

@@ -87,6 +87,7 @@ required_files=(
   scripts/quadlet-integration.py
   scripts/quadlet-oneshot-entrypoint.sh
   scripts/production-secret-bootstrap.php
+  scripts/production-verify-global-identity-roots.php
   scripts/production-state.py
   scripts/production-migrate.php
   scripts/render-native-postgresql.py

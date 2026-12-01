@@ -27,6 +27,26 @@ retained registry envelopes and backups. Never promote a root by changing a
 filename or replacing the contents of an existing version.
 [API root file contract][root-provider]
 
+The deployment state contract assigns host
+`/run/secpal/secrets/global-identity-roots` to the external root custodian.
+Deliver it as mode `0500` with mapped UID and GID `10001`. Each approved
+`<root-id>.<version>.key` is a mode-`0400` regular file of exactly 32 bytes
+with the same mapped owner and group. Deliver only the versions approved
+for this runtime or restore. The production renderer grants a read-only
+mount at `/run/secpal/global-identity-roots` to PHP-FPM and the general
+delivery worker. The scheduler removes expired reservations and publishes
+delivery jobs using PostgreSQL. The general worker decrypts delivery
+material when processing those jobs.
+
+The two consumers authenticate every non-retired registry envelope with
+the API's wrapper under its shared registry lease before starting their
+existing commands. The check requires a complete write-active registry and
+the exact version referenced by each envelope. During a partial rewrap,
+both root versions may be required. Directory access, envelope
+authentication, or a required root failure prevents the consumer process
+from starting. The journal and its signing authority stay outside the
+product role mounts.
+
 Keep the API and delivery worker stopped while preparing an isolated first
 installation. Apply the PostgreSQL migrations with their owning role.
 Provision the initial root through the approved custody path and run
@@ -34,6 +54,12 @@ Provision the initial root through the approved custody path and run
 operation. The command verifies an existing registry against the requested
 root. Any failure stops the procedure. Verify the approved API and worker
 images with the exact read-only delivery before admitting their startup.
+When changing a directory bind mount for rotation, stop both consumers
+before the custodian replaces the deployed directory. Start them with
+the verified root set that includes the new and still-needed versions
+before rewrapping. An approved root-aware PHP-FPM release is required
+for this composition. Follow the existing OCI acceptance and pin
+procedure before any target change.
 
 ## Backup and terminal journal
 
@@ -92,6 +118,20 @@ and action without disclosing keys or identity payloads.
 
 ## Qualification evidence
 
+The root-delivery startup check also ran in an isolated rootless Podman
+network against PostgreSQL 18.6. It used the independently verified,
+unpublished PHP-FPM AMD64 candidate for API
+`b3694d9fbacf49dbafc71c959b74fed0243769f9`, manifest
+`sha256:2eba908f7e31f246e0808084d8157507f21bdc46ac343d213b42cf9dea4113ac`.
+The candidate was admitted for this synthetic exercise using its [GitHub
+Actions attestation][mount-candidate]. The startup check ran as UID and GID
+`10001` with the read-only mount. It admitted startup after bootstrap,
+restart, a partial root rewrap with both versions and the completed rewrap.
+It refused startup before bootstrap and with a missing mount, an empty
+directory, either required version missing, substituted 32-byte files, or
+a wrong file length. The checked production image pin needs a separately
+published and admitted root-aware API release.
+
 Exercise a fresh provision and restart in an authorized isolated environment.
 Take and restore separate backups before rotation, while the registry contains
 both root versions, and after the new root is write-active. For each restore,
@@ -119,3 +159,4 @@ stale, discontinuous or tampered checkpoints. [Rehearsal record][rehearsal]
 [root-provider]: https://github.com/SecPal/api/blob/a1b35a34fc494f870a3b4ee313fae8cfdb565e30/app/Services/GlobalIdentity/FileGlobalIdentityRootProvider.php
 [source]: https://github.com/SecPal/api/blob/a1b35a34fc494f870a3b4ee313fae8cfdb565e30/docs/deployment.md#global-identity-terminal-event-source
 [rehearsal]: https://github.com/SecPal/deployment/issues/527#issuecomment-7310521760
+[mount-candidate]: https://github.com/SecPal/api/actions/runs/46643829574

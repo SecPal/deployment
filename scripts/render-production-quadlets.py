@@ -229,6 +229,22 @@ def api_container(contract: dict, role: str) -> str:
         if role == "migrate"
         else execution.command
     )
+    entrypoint = execution.entrypoint if role == "php-fpm" else None
+    identity_roots = contract["objects"]["global_identity_root_keys"]
+    if role in identity_roots["consumers"]:
+        root_directory = "/run/secpal/global-identity-roots"
+        script = "/run/secpal/bootstrap/production-verify-global-identity-roots.php"
+        lines.extend((
+            f"Environment=GLOBAL_IDENTITY_ROOT_DIRECTORY={root_directory}",
+            f"Mount=type=bind,source={identity_roots['location']},target={root_directory},ro=true",
+            "Mount=type=bind,source=/srv/secpal/config/runtime/"
+            f"production-verify-global-identity-roots.php,target={script},ro=true",
+        ))
+        command = execution_command[0] if role == "php-fpm" else (
+            "exec " + shlex.join((*execution.entrypoint, *execution_command))
+        )
+        entrypoint = ("/bin/sh", "-c")
+        execution_command = (f"php {script} && {command}",)
     role_tmpfs = tuple(
         mount
         for mount in tmpfs_mounts(role)
@@ -236,8 +252,8 @@ def api_container(contract: dict, role: str) -> str:
     )
     lines.extend(
         (
-            *(("Entrypoint=" + json.dumps(execution.entrypoint, separators=(',', ':')),)
-              if role == "php-fpm" else ()),
+            *(("Entrypoint=" + json.dumps(entrypoint, separators=(',', ':')),)
+              if entrypoint is not None else ()),
             f"Exec={shlex.join(execution_command)}",
             "Mount=type=bind,source=/srv/secpal/config/php/99-secpal-secrets.ini,"
             "target=/usr/local/etc/php/conf.d/99-secpal-secrets.ini,ro=true",

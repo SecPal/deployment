@@ -53,8 +53,11 @@ Environment=SESSION_DOMAIN=
 Environment=SESSION_SECURE_COOKIE=true
 Environment=SESSION_HTTP_ONLY=true
 Environment=SESSION_SAME_SITE=lax
+Environment=GLOBAL_IDENTITY_ROOT_DIRECTORY=/run/secpal/global-identity-roots
+Mount=type=bind,source=/run/secpal/secrets/global-identity-roots,target=/run/secpal/global-identity-roots,ro=true
+Mount=type=bind,source=/srv/secpal/config/runtime/production-verify-global-identity-roots.php,target=/run/secpal/bootstrap/production-verify-global-identity-roots.php,ro=true
 Entrypoint=["/bin/sh","-c"]
-Exec='chmod 0700 /run/secpal-fpm && exec php-fpm --nodaemonize'
+Exec='php /run/secpal/bootstrap/production-verify-global-identity-roots.php && chmod 0700 /run/secpal-fpm && exec php-fpm --nodaemonize'
 Mount=type=bind,source=/srv/secpal/config/php/99-secpal-secrets.ini,target=/usr/local/etc/php/conf.d/99-secpal-secrets.ini,ro=true
 Mount=type=bind,source=/srv/secpal/config/runtime/production-secret-bootstrap.php,target=/run/secpal/bootstrap/production-secret-bootstrap.php,ro=true
 Mount=type=bind,source=/run/secpal/secrets/api/app-key,target=/run/secpal/secrets/api/app-key,ro=true

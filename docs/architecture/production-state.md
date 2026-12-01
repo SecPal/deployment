@@ -89,7 +89,8 @@ selects reviewed container identities. D.2 does not guess those identities or
 activate those services.
 
 Installation later copies the checked matrix to
-`/srv/secpal/config/state-contract.json`, the PHP bootstrap and explicit migration files below
+`/srv/secpal/config/state-contract.json`, the PHP bootstrap, explicit
+migration and Global Identity root verification files below
 `/srv/secpal/config/runtime/`, and the PHP INI fragment below
 `/srv/secpal/config/php/`. These are non-secret, root-controlled inputs; product
 containers see only the exact read-only files declared in their units.
@@ -116,6 +117,11 @@ containers see only the exact read-only files declared in their units.
   authority validates bytes and each consumer validates its own seam. Every
   product/data unit also repeats this namespace admission as `ExecStartPre`, so
   restarting one role cannot reuse a stale successful oneshot result.
+- The Global Identity root custodian delivers a separately versioned
+  read-only set outside the fixed application secret publication. Its
+  namespace metadata is checked when present, and the intended consumers
+  require the bind mount and authenticate it against the API's registry
+  before startup. [Global Identity custody and recovery](global-identity-recovery.md)
 - Fixture operations require an explicit disposable root. They cannot resolve
   to `/`. The supplied root and every existing descendant are inspected with
   `lstat` before resolution or writes, symlink redirection is rejected, and
