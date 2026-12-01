@@ -19,6 +19,17 @@ PREFIX = f"secpal-int-{INSTANCE}"
 
 
 class ApplicationPoC(unittest.TestCase):
+    def test_stack_and_restore_use_the_separately_admitted_lab_api_pair(self):
+        from integration_runtime_contract import LAB_API_DIGEST, LAB_PHP_FPM_DIGEST
+
+        for arguments in ((), ("lab.example.invalid", "10.0.0.28")):
+            units, _ = build(INSTANCE, *arguments)
+            self.assertIn(f"Image=ghcr.io/secpal/api@{LAB_API_DIGEST}\n",
+                          units[f"{PREFIX}-api.container"])
+            self.assertIn(f"Image=ghcr.io/secpal/api@{LAB_PHP_FPM_DIGEST}\n",
+                          units[f"{PREFIX}-php-fpm.container"])
+            self.assertNotIn(f"{PREFIX}-global-identity-roots.volume", units)
+
     def test_appsec_has_named_local_interfaces_and_no_application_authority(self):
         with self.assertRaisesRegex(ValueError, "AppSec requires the HAProxy profile"):
             build(INSTANCE, "lab.example.invalid", "10.0.0.28", appsec=True)

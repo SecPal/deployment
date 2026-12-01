@@ -19,6 +19,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from haproxy_base_contract import Routing, routing_sections, runtime_preamble
+from integration_runtime_contract import LAB_API_DIGEST, LAB_PHP_FPM_DIGEST
 import fcos_lab_security
 
 INTEGRATION = runpy.run_path(str(ROOT / "scripts/render-integration-quadlets.py"))
@@ -38,6 +39,13 @@ RESTORE_ROLES = frozenset(
     }
 )
 BACKGROUND_ROLES = ("worker-general", "worker-hash-chain", "scheduler")
+LAB_API_IMAGES = {
+    "api": f"ghcr.io/secpal/api@{LAB_API_DIGEST}",
+    **{
+        role: f"ghcr.io/secpal/api@{LAB_PHP_FPM_DIGEST}"
+        for role in ("secrets-init", "migrate", "php-fpm", *BACKGROUND_ROLES)
+    },
+}
 ASSETS = {
     "scripts/init-local-secrets.sh": "init-local-secrets.sh",
     "scripts/phase-b-runtime-probe.php": "phase-b-runtime-probe.php",
@@ -153,6 +161,8 @@ def admit_database_dispatch(validator):
 def container_lines(content, prefix, root, role):
     lines = []
     for line in content.splitlines():
+        if line.startswith("Image=") and role in LAB_API_IMAGES:
+            line = f"Image={LAB_API_IMAGES[role]}"
         if line.startswith("PartOf="):
             members = [
                 value

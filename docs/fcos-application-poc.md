@@ -36,6 +36,9 @@ Record the exact reviewed Git revision and retain the private inputs and bundle
 digest in the restricted qualification record. The renderer writes a fresh
 directory outside Git. Its input is a unique fixture instance, a per-deployment
 DNS parent, an RFC 1918 bind address and the approved ingress ports.
+Both renderer profiles read the API pair from the existing lab-only pins.
+Stage that exact pair through the existing Lab artifact admission and
+transport process before starting the fixture.
 
 ```bash
 python3 scripts/render-fcos-application-poc.py \
