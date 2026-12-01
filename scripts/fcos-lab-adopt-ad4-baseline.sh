@@ -126,7 +126,7 @@ running_facts() {
     local secrets
     secrets=$(runtime podman inspect --format '{{json .Mounts}}' "$slot-php-fpm" |
         jq -er '.[] | select(.Destination == "/run/secpal/secrets/api") | .Source')
-    [[ $secrets == /var/home/secpal-runtime/.local/share/containers/storage/volumes/"$slot"-secrets/_data/api ]]
+    [[ $secrets == /var/home/secpal-runtime/.local/share/containers/storage/volumes/"$slot"-secrets/_data ]]
     local key
     for key in app-key tenant-kek; do
         [[ -f $secrets/$key && ! -L $secrets/$key ]]
