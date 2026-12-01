@@ -28,11 +28,15 @@ from integration_runtime_contract import (
     FRONTEND_DIGEST,
     FRONTEND_IMAGE,
     GATEWAY_HEALTH_FAILURE_SPEC,
+    IDENTITY_ROOT_DIRECTORY,
+    IDENTITY_ROOT_ROLES,
+    IDENTITY_ROOT_VOLUME,
     INTERNAL_NETWORKS,
     POSTGRES_FIXTURE,
     TARGET_REQUIRED_ROLES,
     VOLUME_NAMES,
     health_lines,
+    integration_execution_spec,
     role_spec, ROLE_STOP_SIGNALS,
     role_execution_spec,
     tmpfs_mounts,
@@ -151,14 +155,17 @@ def api_environment(port: int) -> list[str]:
     return [f"Environment={name}={value}" for name, value in values.items()]
 
 
-def validate_current_topology(instance: str, units: dict[str, str]) -> None:
+def validate_current_topology(
+    instance: str, units: dict[str, str], *, synthetic_identity: bool = True
+) -> None:
     """Reject active topology drift, including renamed Redis/Valkey services."""
 
     prefix = f"secpal-int-{instance}"
     expected_names = {
         *(f"{prefix}-{role}.container" for role in CONTAINER_ROLES),
         *(f"{prefix}-{name}.network" for name in INTERNAL_NETWORKS),
-        *(f"{prefix}-{name}.volume" for name in VOLUME_NAMES),
+        *(f"{prefix}-{name}.volume" for name in VOLUME_NAMES
+          if synthetic_identity or name != IDENTITY_ROOT_VOLUME),
         f"{prefix}.target",
     }
     if set(units) != expected_names:
@@ -257,11 +264,6 @@ def cloud_oneshot_execution_lines(role: str) -> tuple[str, ...]:
         return (
             'Entrypoint=["/bin/sh","/run/secpal/init-local-secrets.sh"]',
         )
-    if role == "migrate":
-        return (
-            'Entrypoint=["php"]',
-            "Exec=artisan migrate --force",
-        )
     raise ContractError("cloud one-shot role is outside the closed contract")
 
 
@@ -274,6 +276,7 @@ def api_container(
     *,
     image: str = PHP_FPM_IMAGE,
     cloud: bool = False,
+    synthetic_identity: bool = True,
 ) -> str:
     prefix = f"secpal-int-{instance}"
     dependencies = [f"{prefix}-migrate.service"] if role != "migrate" else [
@@ -281,18 +284,21 @@ def api_container(
     ]
     lines = common_container(instance, role, image)
     lines.extend(api_environment(port))
-    execution = role_execution_spec(role, failure_case)
+    execution = (
+        integration_execution_spec(role, failure_case, cloud=cloud)
+        if synthetic_identity else role_execution_spec(role, failure_case)
+    )
     if execution is None:
         raise ContractError("API role execution contract is missing")
     oneshot = role == "migrate"
-    execution_lines = (
-        cloud_oneshot_execution_lines(role)
-        if cloud and oneshot
-        else execution.quadlet_lines()
-    )
+    if synthetic_identity and role in IDENTITY_ROOT_ROLES:
+        lines.extend((
+            f"Environment=GLOBAL_IDENTITY_ROOT_DIRECTORY={IDENTITY_ROOT_DIRECTORY}",
+            f"Volume={prefix}-{IDENTITY_ROOT_VOLUME}.volume:{IDENTITY_ROOT_DIRECTORY}:ro",
+        ))
     lines.extend(
         (
-            *execution_lines,
+            *execution.quadlet_lines(),
             f"Mount=type=bind,source={fixture_root}/assets/phase-b-runtime-probe.php,target=/run/secpal/phase-b-runtime-probe.php,ro=true",
             f"Volume={prefix}-secrets.volume:/run/secpal/secrets:ro",
             f"Mount=type=bind,source={fixture_root}/assets/production-secret-bootstrap.php,target=/run/secpal/bootstrap/production-secret-bootstrap.php,ro=true",
@@ -349,6 +355,8 @@ def build_units(
     fixture_root: Path,
     failure_case: str | None = None,
     cloud_gateway_digest: str | None = None,
+    *,
+    synthetic_identity: bool = True,
 ) -> dict[str, str]:
     if failure_case is not None and failure_case not in FAILURE_CASES:
         raise ContractError("unsupported failure profile")
@@ -383,6 +391,8 @@ def build_units(
         ) + section("Network", network_section)
 
     for name in VOLUME_NAMES:
+        if name == IDENTITY_ROOT_VOLUME and not synthetic_identity:
+            continue
         units[f"{prefix}-{name}.volume"] = unit_description(
             f"SecPal integration {name} volume ({instance})",
             part_of=f"{prefix}.target",
@@ -412,6 +422,10 @@ def build_units(
             f"Volume={prefix}-secrets.volume:/run/secpal-secrets",
             f"Volume={prefix}-postgres.volume:{POSTGRES_FIXTURE.volume_target}",
             f"Volume={prefix}-private-storage.volume:/mnt/secpal-private-storage",
+            *((
+                f"Environment=SECPAL_FIXTURE_IDENTITY_ROOTS={IDENTITY_ROOT_DIRECTORY}",
+                f"Volume={prefix}-{IDENTITY_ROOT_VOLUME}.volume:{IDENTITY_ROOT_DIRECTORY}",
+            ) if synthetic_identity else ()),
             *tmpfs_mounts("secrets-init"),
             *network_lines(instance, "secrets-init"),
         )
@@ -468,9 +482,11 @@ def build_units(
         failure_case,
         image=php_image,
         cloud=cloud,
+        synthetic_identity=synthetic_identity,
     )
     units[f"{prefix}-php-fpm.container"] = api_container(
         instance, port, fixture_root, "php-fpm", image=php_image, cloud=cloud,
+        synthetic_identity=synthetic_identity,
     )
     units[f"{prefix}-api.container"] = nginx_container(instance, fixture_root, api_image, cloud)
     units[f"{prefix}-worker-general.container"] = api_container(
@@ -480,6 +496,7 @@ def build_units(
         "worker-general",
         image=php_image,
         cloud=cloud,
+        synthetic_identity=synthetic_identity,
     )
     units[f"{prefix}-worker-hash-chain.container"] = api_container(
         instance,
@@ -563,7 +580,7 @@ def build_units(
         f"SecPal rootless Podman integration fixture ({instance})",
         target_dependencies,
     ) + section("Install", ["WantedBy=default.target"])
-    validate_current_topology(instance, units)
+    validate_current_topology(instance, units, synthetic_identity=synthetic_identity)
     return units
 
 

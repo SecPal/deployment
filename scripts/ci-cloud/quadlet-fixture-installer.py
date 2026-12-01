@@ -70,7 +70,7 @@ CONTAINER_ROLES = (
     "gateway",
 )
 NETWORKS = ("application", "edge")
-VOLUMES = ("secrets", "private-storage", "postgres", "fpm-socket")
+VOLUMES = ("secrets", "private-storage", "postgres", "fpm-socket", "global-identity-roots")
 TRUSTED_SERVICE_SECTION = (
     b"\n[Service]\n"
     b"Environment=CONTAINERS_CONF=/dev/null\n"

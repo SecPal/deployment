@@ -31,8 +31,8 @@ MAX_OUTPUT = 256 * 1024
 # Trusted-control copies of the canonical #126 image contract. Agreement with
 # integration_runtime_contract.py is executable repository evidence; target
 # bytes are not imported as admission authority on the guest.
-API_DIGEST = "sha256:4bfeca7ead5436c5c4b9d51823d2438be91e5f88c25d07b8695a0a5c614a8b90"
-PHP_FPM_DIGEST = "sha256:e6bd9bb7608298e2d4ac807883cbb378d58134025a9b5e8dbec88af919112024"
+API_DIGEST = "sha256:d801509d2c7cb4d5ab78314484560b19261548395c71361cf1d7f3edcaf6ec69"
+PHP_FPM_DIGEST = "sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e"
 FRONTEND_DIGEST = "sha256:d893b3b5fc3861485f56460e85ba29e7e221cda0a729a192d3749c4c85a7342f"
 POSTGRES_DIGEST = "sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af"
 CHECKOUT = Path("/home/secpal-ci/deployment-target")
@@ -127,7 +127,7 @@ ROLES = (
     "worker-general", "worker-hash-chain", "scheduler", "frontend", "gateway",
 )
 NETWORK_KINDS = ("application", "edge")
-VOLUME_KINDS = ("secrets", "private-storage", "postgres", "fpm-socket")
+VOLUME_KINDS = ("secrets", "private-storage", "postgres", "fpm-socket", "global-identity-roots")
 GENERATED_LOGICAL_NAMES = (
     *ROLES,
     *(f"{kind}-network" for kind in NETWORK_KINDS),
@@ -250,6 +250,7 @@ API_VOLUMES = (
     ("secrets", "/run/secpal/secrets", False),
     ("private-storage", "/app/storage/app/private", True),
 )
+IDENTITY_ROOT_VOLUME = ("global-identity-roots", "/run/secpal/global-identity-roots", False)
 API_BINDS = (
     ("production-secret-bootstrap.php", "/run/secpal/bootstrap/production-secret-bootstrap.php"),
     ("99-secpal-secrets.ini", "/usr/local/etc/php/conf.d/99-secpal-secrets.ini"),
@@ -275,6 +276,7 @@ ROLE_CONTRACTS = MappingProxyType({
             # executable-tested by tests/postgres-fixture-contract.py.
             ("postgres", "/var/lib/postgresql", True),
             ("private-storage", "/mnt/secpal-private-storage", True),
+            ("global-identity-roots", "/run/secpal/global-identity-roots", True),
         ),
         binds=(
             ("init-local-secrets.sh", "/run/secpal/init-local-secrets.sh"),
@@ -301,12 +303,12 @@ ROLE_CONTRACTS = MappingProxyType({
     "migrate": RoleContract(
         (10001, 10001),
         networks=("application",),
-        volumes=API_VOLUMES,
+        volumes=API_VOLUMES + (IDENTITY_ROOT_VOLUME,),
         binds=API_BINDS
         + (("quadlet-oneshot-entrypoint.sh", "/run/secpal/quadlet-oneshot-entrypoint.sh"),),
         tmpfs=API_TMPFS,
-        entrypoint=("php",),
-        command=("artisan", "migrate", "--force"),
+        entrypoint=("/bin/sh", "-c"),
+        command=("php artisan migrate --force && exec php artisan identity:bootstrap integration-fixture 1 --force",),
         healthcheck=(),
     ),
     "api": RoleContract(
@@ -318,7 +320,7 @@ ROLE_CONTRACTS = MappingProxyType({
     ),
     "php-fpm": RoleContract(
         (10001, 10001), networks=("application",),
-        volumes=API_VOLUMES + (("fpm-socket", "/run/secpal-fpm", True),),
+        volumes=API_VOLUMES + (IDENTITY_ROOT_VOLUME, ("fpm-socket", "/run/secpal-fpm", True)),
         binds=API_BINDS + (("zz-fpm-session.conf", "/usr/local/etc/php-fpm.d/zz-secpal-deployment.conf"),),
         tmpfs=API_TMPFS,
         entrypoint=("/bin/sh", "-c"),
@@ -326,7 +328,7 @@ ROLE_CONTRACTS = MappingProxyType({
         healthcheck=("CMD", "php", "/usr/local/bin/secpal-fpm-live.php"),
     ),
     "worker-general": RoleContract(
-        (10001, 10001), networks=("application",), volumes=API_VOLUMES,
+        (10001, 10001), networks=("application",), volumes=API_VOLUMES + (IDENTITY_ROOT_VOLUME,),
         binds=API_BINDS, tmpfs=API_TMPFS,
         entrypoint=("docker-php-entrypoint",),
         command=(

@@ -60,8 +60,8 @@ REVIEWED_CLOUD_FILE_LIMIT_EVIDENCE = (
         "size_bytes": 129_271_672,
     },
 )
-API_DIGEST = "sha256:4bfeca7ead5436c5c4b9d51823d2438be91e5f88c25d07b8695a0a5c614a8b90"
-PHP_FPM_DIGEST = "sha256:e6bd9bb7608298e2d4ac807883cbb378d58134025a9b5e8dbec88af919112024"
+API_DIGEST = "sha256:d801509d2c7cb4d5ab78314484560b19261548395c71361cf1d7f3edcaf6ec69"
+PHP_FPM_DIGEST = "sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e"
 FRONTEND_DIGEST = "sha256:d893b3b5fc3861485f56460e85ba29e7e221cda0a729a192d3749c4c85a7342f"
 POSTGRES_DIGEST = "sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af"
 
@@ -138,11 +138,13 @@ def normalization_environment_read_key(show_count: int) -> str:
     return f"show-environment:{checkpoint}"
 
 
+FIXTURE_VOLUMES = ("secrets", "private-storage", "postgres", "fpm-socket", "global-identity-roots")
 ROLE_VOLUME_MOUNTS = {
     "secrets-init": (
         ("secrets", "/run/secpal-secrets", True),
         ("postgres", "/var/lib/postgresql", True),
         ("private-storage", "/mnt/secpal-private-storage", True),
+        ("global-identity-roots", "/run/secpal/global-identity-roots", True),
     ),
     "postgres": (
         ("secrets", "/run/secpal-secrets", False),
@@ -162,6 +164,8 @@ ROLE_VOLUME_MOUNTS = {
     "gateway": (),
 }
 ROLE_VOLUME_MOUNTS["php-fpm"] += (("fpm-socket", "/run/secpal-fpm", True),)
+for identity_role in ("migrate", "php-fpm", "worker-general"):
+    ROLE_VOLUME_MOUNTS[identity_role] += (("global-identity-roots", "/run/secpal/global-identity-roots", False),)
 API_BINDS = (
     ("production-secret-bootstrap.php", "/run/secpal/bootstrap/production-secret-bootstrap.php"),
     ("99-secpal-secrets.ini", "/usr/local/etc/php/conf.d/99-secpal-secrets.ini"),
@@ -227,8 +231,8 @@ ROLE_EXECUTION = {
         (),
     ),
     "migrate": (
-        ("php",),
-        ("artisan", "migrate", "--force"),
+        ("/bin/sh", "-c"),
+        ("php artisan migrate --force && exec php artisan identity:bootstrap integration-fixture 1 --force",),
         (),
     ),
     "api": (("nginx",), ("-g", "daemon off;"), ("CMD", "/usr/local/bin/secpal-http-live")),
@@ -296,7 +300,7 @@ def valid_observations() -> dict[str, object]:
     unit_names = sorted(
         [f"{prefix}-{role}.container" for role in ROLES]
         + [f"{prefix}-{name}.network" for name in ("application", "edge")]
-        + [f"{prefix}-{name}.volume" for name in ("secrets", "private-storage", "postgres", "fpm-socket")]
+        + [f"{prefix}-{name}.volume" for name in FIXTURE_VOLUMES]
         + [f"{prefix}.target"]
     )
     unit_images = {
@@ -338,7 +342,7 @@ def valid_observations() -> dict[str, object]:
     generated_names = (
         *ROLES,
         "application-network", "edge-network",
-        "secrets-volume", "private-storage-volume", "postgres-volume", "fpm-socket-volume",
+        *(f"{name}-volume" for name in FIXTURE_VOLUMES),
     )
     services = [
         {
@@ -622,7 +626,7 @@ def valid_observations() -> dict[str, object]:
             "podman_rootless": True,
             "oci_runtime": "crun",
             "networks": [f"{prefix}-application", f"{prefix}-edge"],
-            "volumes": [f"{prefix}-postgres", f"{prefix}-private-storage", f"{prefix}-secrets", f"{prefix}-fpm-socket"],
+            "volumes": [f"{prefix}-{name}" for name in FIXTURE_VOLUMES],
             "all_containers": sorted(item["name"] for item in containers),
             "all_networks": sorted(
                 [
@@ -635,10 +639,7 @@ def valid_observations() -> dict[str, object]:
             "all_volumes": sorted(
                 [
                     "secpal-ci-unrelated-control-volume",
-                    f"{prefix}-postgres",
-                    f"{prefix}-private-storage",
-                    f"{prefix}-secrets",
-                    f"{prefix}-fpm-socket",
+                    *(f"{prefix}-{name}" for name in FIXTURE_VOLUMES),
                 ]
             ),
             "podman_api": False,
@@ -962,7 +963,7 @@ class WorkloadEvidenceTests(unittest.TestCase):
 
     def test_exact_snapshot_contains_seventeen_root_owned_units(self) -> None:
         live = valid_observations()["live"]
-        self.assertEqual(17, len(live["installed_units"]))
+        self.assertEqual(18, len(live["installed_units"]))
         self.assertEqual(
             [], self.admission.workload_admission_failures(valid_observations())
         )
@@ -4282,7 +4283,7 @@ class WorkloadEvidenceTests(unittest.TestCase):
                     )
                 elif any(
                     arguments[3].endswith(f"-{name}-volume.service")
-                    for name in ("secrets", "private-storage", "postgres", "fpm-socket")
+                    for name in FIXTURE_VOLUMES
                 ):
                     properties = properties.replace(
                         "podman run", "podman volume create"

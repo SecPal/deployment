@@ -46,6 +46,9 @@ from integration_runtime_contract import (
     FRONTEND_SOURCE_COMMIT,
     GATEWAY_HEALTH_FAILURE_SPEC,
     HealthSpec,
+    IDENTITY_ROOT_DIRECTORY,
+    IDENTITY_ROOT_ROLES,
+    IDENTITY_ROOT_VOLUME,
     INTERNAL_NETWORKS,
     POSTGRES_FIXTURE,
     PRIVATE_STORAGE_MODE,
@@ -57,7 +60,7 @@ from integration_runtime_contract import (
     VOLUME_NAMES,
     podman_version_supported,
     podman_versions_compatible,
-    role_execution_spec,
+    integration_execution_spec,
     role_spec, ROLE_STOP_SIGNALS,
 )
 
@@ -109,12 +112,12 @@ ROLE_PREDECESSORS = {
     "gateway": ("api", "frontend"),
 }
 ROLE_VOLUME_DEPENDENCIES = {
-    "secrets-init": ("secrets", "postgres", "private-storage"),
+    "secrets-init": ("secrets", "postgres", "private-storage", IDENTITY_ROOT_VOLUME),
     "postgres": ("secrets", "postgres"),
-    "migrate": ("secrets", "private-storage"),
-    "php-fpm": ("secrets", "private-storage", "fpm-socket"),
+    "migrate": ("secrets", "private-storage", IDENTITY_ROOT_VOLUME),
+    "php-fpm": ("secrets", "private-storage", "fpm-socket", IDENTITY_ROOT_VOLUME),
     "api": ("fpm-socket",),
-    "worker-general": ("secrets", "private-storage"),
+    "worker-general": ("secrets", "private-storage", IDENTITY_ROOT_VOLUME),
     "worker-hash-chain": ("secrets", "private-storage"),
     "scheduler": ("secrets", "private-storage"),
 }
@@ -3010,7 +3013,7 @@ class IntegrationLifecycle:
                 raise IntegrationError("effective role shutdown signal differs from its contract")
         allowed = frozenset({"CHOWN", "FOWNER"}) if role == "secrets-init" else frozenset()
         validate_container_environment(details)
-        execution = role_execution_spec(role, self.failure_case)
+        execution = integration_execution_spec(role, self.failure_case, cloud=self.cloud_mode)
         if execution is not None:
             validate_container_execution(details, execution)
         validate_container_security(
@@ -3072,6 +3075,8 @@ class IntegrationLifecycle:
                 True,
             ),
         }
+        if role in IDENTITY_ROOT_ROLES:
+            api_mounts[IDENTITY_ROOT_DIRECTORY] = ("volume", f"{prefix}-{IDENTITY_ROOT_VOLUME}", False)
         if role == "api":
             return {"/run/secpal-fpm": ("volume", f"{prefix}-fpm-socket", False)}
         if role == "php-fpm":
@@ -3090,6 +3095,7 @@ class IntegrationLifecycle:
             }
         if role == "secrets-init":
             return {
+                IDENTITY_ROOT_DIRECTORY: ("volume", f"{prefix}-{IDENTITY_ROOT_VOLUME}", True),
                 "/run/secpal/init-local-secrets.sh": (
                     "bind",
                     asset("init-local-secrets.sh"),

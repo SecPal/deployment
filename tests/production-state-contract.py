@@ -39,6 +39,8 @@ EXPECTED_OBJECTS = {
     "app_key",
     "app_previous_keys",
     "tenant_kek",
+    "global_identity_root_keys",
+    "global_identity_terminal_journal",
     "postgresql_credentials",
     "postgresql_transport_material",
     "external_service_credentials",
@@ -272,13 +274,42 @@ class ProductionStateContractTest(unittest.TestCase):
                     text,
                 )
 
+    def test_only_identity_consumers_mount_and_authenticate_root_delivery(self) -> None:
+        units = self.renderer.build_units(self.contract)
+        roots = self.contract["objects"]["global_identity_root_keys"]
+        journal = self.contract["objects"]["global_identity_terminal_journal"]
+        consumers = {"php-fpm", "worker-general"}
+        self.assertEqual(set(roots["consumers"]), consumers)
+        self.assertEqual(journal["consumers"], [])
+        self.assertTrue(journal["restore_required"])
+        for role in API_ROLES | {"api", "frontend"}:
+            with self.subTest(role=role):
+                unit = units[f"secpal-{role}.container"]
+                self.assertNotIn(journal["location"], unit)
+                root_mount = (
+                    "Mount=type=bind,source=/run/secpal/secrets/global-identity-roots,"
+                    "target=/run/secpal/global-identity-roots,ro=true"
+                )
+                if role in consumers:
+                    self.assertIn(root_mount, unit)
+                    self.assertIn(
+                        "Environment=GLOBAL_IDENTITY_ROOT_DIRECTORY=/run/secpal/global-identity-roots\n",
+                        unit,
+                    )
+                    self.assertIn(
+                        "php /run/secpal/bootstrap/production-verify-global-identity-roots.php && ",
+                        unit,
+                    )
+                else:
+                    self.assertNotIn("global-identity-roots", unit)
+
     def test_accepted_fpm_nginx_pair_preserves_private_boundary(self) -> None:
         units = self.renderer.build_units(self.contract)
         fpm = units["secpal-php-fpm.container"]
         http = units["secpal-api.container"]
         http_container = http.split("[Container]\n", 1)[1].split("[Service]\n", 1)[0]
-        self.assertIn("Image=ghcr.io/secpal/api@sha256:e6bd9bb7608298e2d4ac807883cbb378d58134025a9b5e8dbec88af919112024", fpm)
-        self.assertIn("Image=ghcr.io/secpal/api@sha256:4bfeca7ead5436c5c4b9d51823d2438be91e5f88c25d07b8695a0a5c614a8b90", http)
+        self.assertIn("Image=" + self.renderer.PHP_FPM_IMAGE, fpm)
+        self.assertIn("Image=" + self.renderer.NGINX_IMAGE, http)
         self.assertIn("Requires=secpal-php-fpm.service", http)
         self.assertIn("Requires=secpal-migrate.service", fpm)
         self.assertIn("Volume=secpal-fpm.volume:/run/secpal-fpm:rw,z,U", fpm)
@@ -293,7 +324,7 @@ class ProductionStateContractTest(unittest.TestCase):
             self.assertNotIn(forbidden, http_container)
         for role in ("migrate", "scheduler", "worker-general", "worker-hash-chain"):
             unit = units[f"secpal-{role}.container"]
-            self.assertIn("Image=ghcr.io/secpal/api@sha256:e6bd9bb7608298e2d4ac807883cbb378d58134025a9b5e8dbec88af919112024", unit)
+            self.assertIn("Image=" + self.renderer.PHP_FPM_IMAGE, unit)
             self.assertIn("StopSignal=SIGTERM", unit)
             self.assertNotIn("/run/secpal-fpm", unit)
             self.assertNotIn("destination=/config", unit)

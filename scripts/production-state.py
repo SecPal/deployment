@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONTRACT = ROOT / "config" / "production" / "state-contract.json"
 APP_KEY_PATTERN = re.compile(rb"base64:[A-Za-z0-9+/]{43}=\n?\Z")
 PASSWORD_PATTERN = re.compile(rb"[A-Za-z0-9._~!#$%&*+\-/=?^]{24,128}\n?\Z")
-EXPECTED_OBJECTS_DIGEST = "1b84c89db659c4f4fbce561bc610056a03695fb4e3fb0f00222db919ab2a9b09"
+EXPECTED_OBJECTS_DIGEST = "c82681b22830a273c022ca7e19c85691bb6a051cc5e3b14ee8eb09cdc6b49a0e"
 EXPECTED_TOP_LEVEL = {
     "$comment",
     "schema_version",
@@ -72,6 +72,8 @@ EXPECTED_OBJECTS = {
     "app_key",
     "app_previous_keys",
     "tenant_kek",
+    "global_identity_root_keys",
+    "global_identity_terminal_journal",
     "postgresql_credentials",
     "postgresql_transport_material",
     "external_service_credentials",
@@ -593,6 +595,23 @@ def _production_secret_expected_owner(
     return map_rootless_id(uid, mapping, "uid"), map_rootless_id(gid, mapping, "gid")
 
 
+def validate_global_identity_root_metadata(
+    directory: Path, mode: int, uid: int, gid: int, *, namespace_view: bool
+) -> None:
+    _assert_safe_component(directory, True, mode)
+    _assert_owner(directory, uid, gid)
+    _assert_no_extended_acl(directory)
+    if namespace_view:
+        # Namespace root cannot read the mapped consumer's mode-0500 directory.
+        return
+    for path in directory.iterdir():
+        _assert_safe_component(path, False, 0o400)
+        _assert_owner(path, uid, gid)
+        _assert_no_extended_acl(path)
+        if path.stat().st_size != 32:
+            fail("global identity root file has an invalid length")
+
+
 def _validate_secret_deliveries(
     contract: dict[str, Any], *, namespace_view: bool, require_secrets: bool
 ) -> None:
@@ -606,6 +625,19 @@ def _validate_secret_deliveries(
     expected_root_uid = 65534 if namespace_view else 0
     expected_root_gid = 0 if namespace_view else contract["rootless_mapping"]["service_gid"]
     _assert_owner(root, expected_root_uid, expected_root_gid)
+    identity_roots = contract["objects"]["global_identity_root_keys"]
+    directory = Path(identity_roots["location"])
+    if directory.exists() or directory.is_symlink():
+        uid = _production_identity(
+            contract, identity_roots["owner"], "uid", namespace_view=namespace_view
+        )
+        gid = _production_identity(
+            contract, identity_roots["group"], "gid", namespace_view=namespace_view
+        )
+        validate_global_identity_root_metadata(
+            directory, _mode(identity_roots["mode"]), uid, gid,
+            namespace_view=namespace_view,
+        )
     for delivery in contract["secret_delivery"].values():
         directory = Path(delivery["directory"])
         _assert_safe_component(directory, True, _mode(delivery["directory_mode"]))

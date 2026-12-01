@@ -264,7 +264,8 @@
             "secrets-volume",
             "private-storage-volume",
             "postgres-volume",
-            "fpm-socket-volume"
+            "fpm-socket-volume",
+            "global-identity-roots-volume"
           ]
         },
         "unit": { "$ref": "#/$defs/generatedServiceName" },
@@ -797,13 +798,13 @@
         "installed_units": {
           "type": "array",
           "uniqueItems": true,
-          "maxItems": 17,
+          "maxItems": 18,
           "items": { "$ref": "#/$defs/unitFact" }
         },
         "generated_services": {
           "type": "array",
           "uniqueItems": true,
-          "maxItems": 16,
+          "maxItems": 17,
           "items": { "$ref": "#/$defs/generatedServiceFact" }
         },
         "containers": {
@@ -939,11 +940,11 @@
                   "quadlet_search_paths": {
                     "const": ["/etc/containers/systemd/users/20000"]
                   },
-                  "installed_units": { "minItems": 17, "maxItems": 17 },
-                  "generated_services": { "minItems": 16, "maxItems": 16 },
+                  "installed_units": { "minItems": 18, "maxItems": 18 },
+                  "generated_services": { "minItems": 17, "maxItems": 17 },
                   "containers": { "minItems": 10, "maxItems": 10 },
                   "networks": { "minItems": 2, "maxItems": 2 },
-                  "volumes": { "minItems": 4, "maxItems": 4 },
+                  "volumes": { "minItems": 5, "maxItems": 5 },
                   "podman_rootless": { "const": true },
                   "oci_runtime": { "const": "crun" },
                   "podman_api": { "const": false },

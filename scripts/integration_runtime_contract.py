@@ -14,14 +14,14 @@ from types import MappingProxyType
 from typing import Mapping
 
 
-API_DIGEST = "sha256:4bfeca7ead5436c5c4b9d51823d2438be91e5f88c25d07b8695a0a5c614a8b90"
+API_DIGEST = "sha256:d801509d2c7cb4d5ab78314484560b19261548395c71361cf1d7f3edcaf6ec69"
 API_IMAGE = "ghcr.io/secpal/api@" + API_DIGEST
-API_SOURCE_COMMIT = "30a326d6c2e32a9e1251d75bfe603b3026babfc1"
-PHP_FPM_DIGEST = "sha256:e6bd9bb7608298e2d4ac807883cbb378d58134025a9b5e8dbec88af919112024"
+API_SOURCE_COMMIT = "73bc8d6f46170a772e533ee615075b4f16574045"
+PHP_FPM_DIGEST = "sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e"
 PHP_FPM_IMAGE = "ghcr.io/secpal/api@" + PHP_FPM_DIGEST
-API_PAIR_DIGEST = "sha256:b95c184cfc999d8be7a36c3d9f8a8b9bf402856a0d0923c095fe828e20a3d80a"
+API_PAIR_DIGEST = "sha256:e278d615aecdbc37e03af74fe6f7ca862989403fe075edea1edbcdc2e8316ef6"
 API_PAIR_IMAGE = "ghcr.io/secpal/api@" + API_PAIR_DIGEST
-API_VEX_EXPIRES_AT = "2026-11-23T00:00:00Z"
+API_VEX_EXPIRES_AT = "2026-12-02T12:00:00Z"
 FPM_SOCKET_VOLUME = "secpal-fpm"
 FPM_SOCKET_DIRECTORY = "/run/secpal-fpm"
 FPM_START_COMMAND = "chmod 0700 /run/secpal-fpm && exec php-fpm --nodaemonize"
@@ -87,7 +87,13 @@ POSTGRES_FIXTURE = PostgresFixtureIdentity(
     volume_target="/var/lib/postgresql",
 )
 INTERNAL_NETWORKS = ("application", "edge")
-VOLUME_NAMES = ("secrets", "private-storage", "postgres", "fpm-socket")
+IDENTITY_ROOT_VOLUME = "global-identity-roots"
+IDENTITY_ROOT_DIRECTORY = "/run/secpal/global-identity-roots"
+IDENTITY_ROOT_ROLES = ("migrate", "php-fpm", "worker-general")
+IDENTITY_FIXTURE_MIGRATION = (
+    "php artisan migrate --force && exec php artisan identity:bootstrap integration-fixture 1 --force"
+)
+VOLUME_NAMES = ("secrets", "private-storage", "postgres", "fpm-socket", IDENTITY_ROOT_VOLUME)
 PRIVATE_STORAGE_MODE = 0o640
 CONTAINER_PIDS_LIMIT = 512
 CONTAINER_STOP_TIMEOUT = 30
@@ -258,7 +264,7 @@ class ExecutionSpec:
             not tokens
             or any(
                 not isinstance(token, str)
-                or (re.fullmatch(r"[A-Za-z0-9_./,:=-]+", token) is None and token not in {FPM_START_COMMAND, "daemon off;"})
+                or (re.fullmatch(r"[A-Za-z0-9_./,:=-]+", token) is None and token not in {FPM_START_COMMAND, IDENTITY_FIXTURE_MIGRATION, "daemon off;"})
                 for token in tokens
             )
         ):
@@ -475,6 +481,17 @@ def role_execution_spec(
     if role == "postgres" and failure_case == "dependency":
         return DEPENDENCY_FAILURE_EXECUTION_SPEC
     return ROLE_EXECUTION_SPECS.get(role)
+
+
+def integration_execution_spec(
+    role: str, failure_case: str | None = None, *, cloud: bool = False
+) -> ExecutionSpec | None:
+    if role == "migrate" and failure_case != "migration":
+        entrypoint = ("/bin/sh", "-c") if cloud else (
+            "/bin/sh", "/run/secpal/quadlet-oneshot-entrypoint.sh", "/bin/sh", "-c"
+        )
+        return ExecutionSpec(entrypoint, (IDENTITY_FIXTURE_MIGRATION,))
+    return role_execution_spec(role, failure_case)
 
 
 def tmpfs_mounts(role: str) -> list[str]:
