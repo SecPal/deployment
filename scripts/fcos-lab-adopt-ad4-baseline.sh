@@ -7,9 +7,11 @@
 set -euo pipefail
 umask 077
 export PATH=/usr/bin:/usr/sbin LC_ALL=C
-[[ $EUID == 0 && $# == 2 && ( $1 == check || $1 == apply ) ]]
+[[ $EUID == 0 && $# == 3 && ( $1 == check || $1 == apply ) && $3 =~ ^[a-f0-9]{40}$ ]]
 operation=$1
 target=$2
+procedure_revision=$3
+script=$(readlink -f -- "${BASH_SOURCE[0]}")
 case "$target" in
     cx23|cx33|cax21) ;;
     *) exit 64 ;;
@@ -55,8 +57,46 @@ trap 'rm -rf -- "$scratch"' EXIT
 refresh
 admitted "$previous" "$prior"
 admitted "$revision" "$wanted"
+admitted "$procedure_revision" "$wanted"
 [[ $(fingerprint "$branch") == "$wanted" ]]
-cmp -s "$0" <(git_object show "$branch:$procedure")
+git_object merge-base --is-ancestor "$revision" "$procedure_revision"
+cmp -s "$script" <(git_object show "$procedure_revision:$procedure")
+
+static_units=("${backend_roles[@]}" migrate secrets-init)
+init_asset=$assets/assets/init-local-secrets.sh
+paths=("$init_asset" "$policy" "$store/layout" "$store/accepted.json")
+for role in "${static_units[@]}"; do paths+=("$units/$slot-$role.container"); done
+marker=$store/ad4-admission-pending
+prepared_file=$store/prepared.json
+
+restore_backup() {
+    local saved=$1 path
+    [[ $saved == "$store"/pre-ad4-enrollment.* &&
+       ${saved#"$store"/pre-ad4-enrollment.} =~ ^[a-zA-Z0-9]{8}$ ]] || return 1
+    trusted_directory "$saved" '0 0 700' || return 1
+    jq -e --arg rev "$previous" --arg digest "$prior" \
+        '.revision == $rev and .fingerprint == $digest' "$saved/accepted.json" >/dev/null || return 1
+    [[ $(jq -er .foundation "$saved/guest.json") == "$previous_foundation" ]] || return 1
+    for path in "${paths[@]}"; do
+        [[ -f $saved/${path##*/} && ! -L $saved/${path##*/} ]] || return 1
+        cp -a -- "$saved/${path##*/}" "$path" || return 1
+    done
+    if [[ -f $saved/prepared.json ]]; then
+        cp -a -- "$saved/prepared.json" "$prepared_file" || return 1
+    elif [[ -f $prepared_file ]]; then
+        unlink "$prepared_file" || return 1
+    fi
+    runtime systemctl --user daemon-reload && check_installed &&
+        matches "$(cat "$store/accepted.json")" &&
+        sync -f "$store" && unlink "$marker" && sync -f "$store"
+}
+if [[ -e $marker || -L $marker ]]; then
+    [[ $operation == apply && -f $marker && ! -L $marker &&
+       $(stat -c '%u:%g:%a' "$marker") == 0:0:600 ]]
+    restore_backup "$(cat "$marker")"
+    foundation=$(jq -er .foundation "$policy")
+fi
+
 installed=$(cat "$store/accepted.json")
 matches "$installed"
 check_installed
@@ -78,17 +118,18 @@ if [[ $foundation == "$revision" && $recorded == "$revision" && $fingerprint_rea
 fi
 [[ $foundation == "$previous_foundation" && $recorded == "$previous" && $fingerprint_read == "$prior" ]]
 [[ $(sha256sum < "$store/layout") == "$layout_before  -" ]]
-if [[ -f $store/prepared.json ]]; then
-    jq -e --argjson accepted "$installed" '.next == $accepted' "$store/prepared.json" >/dev/null
+if [[ -f $prepared_file ]]; then
+    jq -e --argjson accepted "$installed" '.next == $accepted' "$prepared_file" >/dev/null
 fi
 
-static_units=("${backend_roles[@]}" migrate secrets-init)
 running_names=$(runtime podman ps --format '{{.Names}}')
 if grep -Fxq -e "$slot-migrate" -e "$slot-secrets-init" <<< "$running_names"; then exit 1; fi
+native_fpm=$(jq -er .backend.fpm.ref <<< "$installed")
+[[ $native_fpm =~ ^$api_image@$digest$ ]]
+runtime podman image exists "$native_fpm"
 mkdir -m 0755 "$scratch/quadlets"
 chmod 0711 "$scratch"
 cp -a -- "$units"/"$slot"-* "$scratch/quadlets/"
-init_asset=$assets/assets/init-local-secrets.sh
 release_asset "$init_asset"
 cmp -s "$init_asset" <(git_object show "$previous:scripts/init-local-secrets.sh")
 git_object show "$revision:scripts/init-local-secrets.sh" > "$scratch/initializer"
@@ -96,11 +137,14 @@ for role in "${static_units[@]}"; do
     file="$slot-$role.container"
     release_asset "$units/$file"
     old=$old_fpm
-    next=${pins[3]}
-    if [[ $role == api ]]; then old=$old_nginx; next=${pins[2]}; fi
+    next="$api_image@${pins[3]}"
+    case "$role" in
+        api) old=$old_nginx; next="$api_image@${pins[2]}" ;;
+        migrate|secrets-init) next=$native_fpm ;;
+    esac
     [[ $(sed -n 's/^Image=//p' "$units/$file") == "$api_image@$old" ]]
-    sed "s#^Image=$api_image@$old\$#Image=$api_image@$next#" "$units/$file" > "$scratch/quadlets/$file"
-    [[ $(sed -n 's/^Image=//p' "$scratch/quadlets/$file") == "$api_image@$next" ]]
+    sed "s#^Image=$api_image@$old\$#Image=$next#" "$units/$file" > "$scratch/quadlets/$file"
+    [[ $(sed -n 's/^Image=//p' "$scratch/quadlets/$file") == "$next" ]]
     if grep -Eq 'global-identity-roots|SECPAL_FIXTURE_IDENTITY_ROOTS' "$scratch/quadlets/$file"; then
         exit 1
     fi
@@ -118,28 +162,31 @@ if [[ $operation == check ]]; then
 fi
 
 running_facts() {
-    backend_database
-    untouched_instances
+    backend_database || return 1
+    untouched_instances || return 1
     for role in frontend "${backend_roles[@]}" gateway postgres; do
-        runtime podman inspect --format '{{.Id}} {{.State.StartedAt}} {{.ImageDigest}} {{json .Mounts}}' "$slot-$role"
+        runtime podman inspect --format '{{.Id}} {{.State.StartedAt}} {{.ImageDigest}} {{json .Mounts}}' "$slot-$role" || return 1
     done
     local secrets
     secrets=$(runtime podman inspect --format '{{json .Mounts}}' "$slot-php-fpm" |
-        jq -er '.[] | select(.Destination == "/run/secpal/secrets/api") | .Source')
-    [[ $secrets == /var/home/secpal-runtime/.local/share/containers/storage/volumes/"$slot"-secrets/_data ]]
+        jq -er '.[] | select(.Destination == "/run/secpal/secrets/api") | .Source') || return 1
+    [[ $secrets == /var/home/secpal-runtime/.local/share/containers/storage/volumes/"$slot"-secrets/_data ]] || return 1
     local key
     for key in app-key tenant-kek; do
-        [[ -f $secrets/$key && ! -L $secrets/$key ]]
-        sha256sum -- "$secrets/$key"
+        [[ -f $secrets/$key && ! -L $secrets/$key ]] || return 1
+        sha256sum -- "$secrets/$key" || return 1
     done
-    sql "SELECT to_jsonb(o) FROM organizational_units AS o WHERE id='$witness'"
+    local organisation
+    organisation=$(sql "SELECT to_jsonb(o) FROM organizational_units AS o WHERE id='$witness'") || return 1
+    [[ -n $organisation ]] || return 1
+    printf '%s\n' "$organisation"
 }
 before=$(running_facts | sha256sum)
 backup=$(mktemp -d "$store/pre-ad4-enrollment.XXXXXXXX")
-paths=("$init_asset" "$policy" "$store/layout" "$store/accepted.json")
-for role in "${static_units[@]}"; do paths+=("$units/$slot-$role.container"); done
-if [[ -f $store/prepared.json ]]; then paths+=("$store/prepared.json"); fi
 for path in "${paths[@]}"; do cp -a -- "$path" "$backup/${path##*/}"; done
+if [[ -f $prepared_file ]]; then cp -a -- "$prepared_file" "$backup/"; fi
+sync -f "$backup"
+save "${marker##*/}" "$backup"
 install_bytes() {
     local path=$1 input=$2 stage
     stage=$(mktemp "${path%/*}/.ad4.XXXXXXXX")
@@ -151,9 +198,8 @@ install_bytes() {
 }
 restore() {
     local rc=$?
-    if (( rc != 0 )); then
-        for path in "${paths[@]}"; do cp -a -- "$backup/${path##*/}" "$path" || :; done
-        runtime systemctl --user daemon-reload || :
+    if (( rc != 0 )) && [[ -f $marker ]]; then
+        restore_backup "$backup" || printf '%s\n' 'Prior Lab enrollment requires reconciliation' >&2
     fi
     rm -rf -- "$scratch"
     exit "$rc"
@@ -172,10 +218,13 @@ install_bytes "$store/layout" "$scratch/layout"
 candidate=$(jq -c --arg revision "$revision" --arg fingerprint "$wanted" \
     '.revision=$revision | .fingerprint=$fingerprint' <<< "$installed")
 health "$candidate"
-[[ $(running_facts | sha256sum) == "$before" ]]
+after=$(running_facts | sha256sum)
+[[ $after == "$before" ]]
 persist_accepted "$candidate"
 jq --arg foundation "$revision" '.foundation=$foundation' "$policy" > "$scratch/policy"
 install_bytes "$policy" "$scratch/policy"
-if [[ -f $store/prepared.json ]]; then unlink "$store/prepared.json"; fi
+if [[ -f $prepared_file ]]; then unlink "$prepared_file"; fi
+sync -f "$store"
+unlink "$marker"
 sync -f "$store"
 printf '%s %s\n' "$target" "$wanted"
