@@ -1027,7 +1027,12 @@ class QuadletContract(unittest.TestCase):
             starts["migrate"],
             ["/bin/sh", "-c"],
         )
-        self.assertIn("php artisan migrate --force && exec php artisan identity:bootstrap integration-fixture 1 --force", starts["migrate"])
+        # Quadlet represents spaces within one systemd argument as hexadecimal escapes.
+        migration_argument = shlex.split(starts["migrate"].removeprefix("ExecStart="))[-1]
+        self.assertEqual(
+            migration_argument.replace(r"\x20", " "),
+            "php artisan migrate --force && exec php artisan identity:bootstrap integration-fixture 1 --force",
+        )
         api_start = next(
             line
             for line in generated.splitlines()
