@@ -634,16 +634,8 @@ def qualified_frontend_source(source, gh, *, current=True):
         environment = publisher_environment(temporary)
         verified_gh(gh, environment)
         prefix = "repos/SecPal/frontend/actions"
-        workflow = ".github/workflows/publish-container.yml"
-        listing = github_json(gh, f"{prefix}/workflows/publish-container.yml/runs"
-                                 f"?branch=main&head_sha={source}&status=completed&per_page=20")
-        for run in listing["workflow_runs"]:
+        for run in completed_frontend_runs(lambda endpoint: github_json(gh, endpoint), source=source):
             run_id, attempt = run["id"], run["run_attempt"]
-            if (run["head_sha"] != source or run["head_branch"] != "main"
-                    or run["head_repository"]["full_name"] != "SecPal/frontend"
-                    or run["event"] not in {"push", "workflow_dispatch"} or run["path"] != workflow
-                    or any(type(value) is not int or value < 1 for value in (run_id, attempt))):
-                raise ValueError("archived frontend producer is outside protected main")
             invocation = f"{prefix}/runs/{run_id}"
             jobs = github_json(gh, f"{invocation}/attempts/{attempt}/jobs?per_page=100")
             required = {"Repository Security / Repository Security", "Validate Frontend Image",
@@ -681,6 +673,31 @@ def qualified_frontend_source(source, gh, *, current=True):
             raise ValueError("frontend candidate source security differs from the independent job")
         proof = tuple(publisher / name for name in FRONTEND_PROOF)
         yield gh, run_id, attempt, children, proof, root
+
+
+def completed_frontend_runs(read, *, source=None, event=None):
+    """Apply completion locally so a stale GitHub status index cannot hide a publisher run."""
+    endpoint = "repos/SecPal/frontend/actions/workflows/publish-container.yml/runs?branch=main"
+    if source is not None:
+        endpoint += f"&head_sha={source}"
+    if event is not None:
+        endpoint += f"&event={event}"
+    events = {event} if event is not None else {"push", "workflow_dispatch"}
+    for page in range(1, 11):
+        runs = read(f"{endpoint}&per_page=100&page={page}")["workflow_runs"]
+        for run in runs:
+            if run["status"] != "completed":
+                continue
+            if (run["head_branch"] != "main" or (source is not None and run["head_sha"] != source)
+                    or run["head_repository"]["full_name"] != "SecPal/frontend"
+                    or run["event"] not in events or run["path"] != ".github/workflows/publish-container.yml"
+                    or re.fullmatch(r"[a-f0-9]{40}", run["head_sha"]) is None
+                    or any(type(run[key]) is not int or run[key] < 1 for key in ("id", "run_attempt"))):
+                raise ValueError("frontend producer is outside protected main")
+            yield run
+        if len(runs) < 100:
+            return
+    raise ValueError("frontend publisher search exceeded the GitHub result limit")
 
 
 
