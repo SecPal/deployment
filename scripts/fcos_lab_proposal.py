@@ -20,7 +20,7 @@ import sys
 import tempfile
 from zipfile import BadZipFile, ZipFile
 
-from fcos_lab_discovery import get, product_candidate, protected_source, qualified_candidate, registry_publications, source_relationship
+from fcos_lab_discovery import get, protected_source, qualified_candidate, registry_candidate, source_relationship
 from fcos_lab_rollout_adapter import API_ARCHIVE, API_IMAGE, DIGEST, FRONTEND_ARCHIVE, IMAGE, RUNTIME_SOURCE as FILE, Backend, Frontend
 from fcos_lab_rollout import LAB_API_PINS, git
 from fcos_lab_rollout_adapter import ProposalFailure, QualificationUnavailable, admit_source_text, github_json, proposal_stage
@@ -368,7 +368,7 @@ def publish(proposal, base, text, *, token):
     if any(pr["state"] == "open" for pr in proposals):
         return f"another {lane} proposal is open"
 
-    candidate_run = product_candidate(get(registry_publications(upstream)), upstream)
+    candidate_run = registry_candidate(upstream, get)
     if (candidate_run != proposal.publication
             or source_relationship(get(f"repos/{upstream}/compare/{current.source}...{proposal.source}")) != "ahead"):
         return "publisher candidate changed"

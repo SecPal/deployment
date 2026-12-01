@@ -16,7 +16,7 @@ import tempfile
 
 from zipfile import BadZipFile
 
-from fcos_lab_rollout_adapter import Backend, DIGEST, QualificationUnavailable, RUNTIME_SOURCE
+from fcos_lab_rollout_adapter import Backend, DIGEST, QualificationUnavailable, RUNTIME_SOURCE, completed_frontend_runs
 from fcos_lab_rollout_adapter import github_json, qualified_backend_source, qualified_frontend_source, verified_gh
 from integration_runtime_contract import LAB_FRONTEND_SOURCE_COMMIT
 
@@ -79,6 +79,15 @@ def product_candidate(document, repo):
     return {"source_commit": commit, "run_id": run_id, "run_attempt": attempt}
 
 
+def registry_candidate(repo, read):
+    if repo == "SecPal/frontend":
+        for run in completed_frontend_runs(read, event=REGISTRY_EVENTS[repo]):
+            if run["conclusion"] == "success":
+                return product_candidate({"workflow_runs": [run]}, repo)
+        raise ValueError("no successful frontend publication on main")
+    return product_candidate(read(registry_publications(repo)), repo)
+
+
 def source_relationship(document):
     status = document["status"]
     if status not in {"identical", "ahead", "behind", "diverged"}:
@@ -109,7 +118,7 @@ def discover():
                 "frontend": LAB_FRONTEND_SOURCE_COMMIT}
     for name, commit in products.items():
         repo = f"SecPal/{name}"
-        publication = product_candidate(get(registry_publications(repo)), repo)
+        publication = registry_candidate(repo, get)
         relationship = get(f"repos/{repo}/compare/{commit}...{publication['source_commit']}")
         result[name] = {**publication, "source_relationship": source_relationship(relationship)}
 
