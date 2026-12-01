@@ -88,15 +88,22 @@ class DiscoveryContract(unittest.TestCase):
         def publication(repo, commit, run_id):
             return json.dumps({"workflow_runs": [{
                 "head_branch": "main", "event": "workflow_dispatch" if repo == "SecPal/api" else "push",
-                "conclusion": "success",
+                "status": "completed", "conclusion": "success",
+                "path": ".github/workflows/publish-container.yml",
                 "head_repository": {"full_name": repo}, "head_sha": commit, "id": run_id, "run_attempt": 1,
             }]})
 
         frontend_revision = "a" * 40
         workflow = "/actions/workflows/publish-container.yml/runs?branch=main&status=success&per_page=1"
+        frontend_workflow = "/actions/workflows/publish-container.yml/runs?branch=main&event=push&per_page=100"
+        frontend_success, = json.loads(publication("SecPal/frontend", frontend_revision, 43))["workflow_runs"]
         responses = {
             f"repos/SecPal/api{workflow}&event=workflow_dispatch": publication("SecPal/api", LAB_API_SOURCE, 42),
-            f"repos/SecPal/frontend{workflow}&event=push": publication("SecPal/frontend", frontend_revision, 43),
+            f"repos/SecPal/frontend{frontend_workflow}&page=1": json.dumps({"workflow_runs": [
+                dict(frontend_success, id=144, status="in_progress", conclusion=None),
+                *[dict(frontend_success, id=run, conclusion="failure") for run in range(143, 44, -1)],
+            ]}),
+            f"repos/SecPal/frontend{frontend_workflow}&page=2": json.dumps({"workflow_runs": [frontend_success]}),
             f"repos/SecPal/api/compare/{LAB_API_SOURCE}...{LAB_API_SOURCE}": '{"status":"identical"}',
             f"repos/SecPal/frontend/compare/{LAB_FRONTEND_SOURCE_COMMIT}...{frontend_revision}": '{"status":"ahead"}',
             "repos/docker-library/official-images/contents/library/postgres": "Tags: 18.7-bookworm",
@@ -127,6 +134,33 @@ class DiscoveryContract(unittest.TestCase):
                 "crowdsec": "v1.8.2", "spoa": "v0.4.0", "crs": "v4.30.0",
             })
         self.assertEqual(responses, {})
+
+    def test_exact_frontend_lookup_preserves_scope_and_checks_status_locally(self):
+        from fcos_lab_rollout_adapter import completed_frontend_runs
+
+        source = "e" * 40
+        endpoint = "repos/SecPal/frontend/actions/workflows/publish-container.yml/runs"
+        candidate = {
+            "id": 43, "run_attempt": 1, "head_branch": "main", "head_sha": source, "event": "workflow_dispatch",
+            "path": ".github/workflows/publish-container.yml", "head_repository": {"full_name": "SecPal/frontend"},
+            "status": "completed", "conclusion": "success",
+        }
+        with patch("fcos_lab_rollout_adapter.github_json", return_value={"workflow_runs": [
+            dict(candidate, id=44, status="queued", conclusion=None), candidate,
+        ]}) as get:
+            runs = completed_frontend_runs(lambda path: get("/trusted/gh", path), source=source)
+            self.assertEqual(list(runs), [candidate])
+            get.assert_called_once_with("/trusted/gh", f"{endpoint}?branch=main&head_sha={source}&per_page=100&page=1")
+
+        for invalid in (
+            dict(candidate, head_sha="a" * 40),
+            dict(candidate, head_branch="feature"),
+            dict(candidate, path=".github/workflows/quality.yml"),
+            dict(candidate, head_repository={"full_name": "someone/frontend"}),
+            dict(candidate, event="pull_request"),
+        ):
+            with self.subTest(run=invalid), self.assertRaisesRegex(ValueError, "outside protected main"):
+                list(completed_frontend_runs(lambda _: {"workflow_runs": [invalid]}, source=source))
 
     @patch("fcos_lab_discovery.verified_gh")
     def test_qualified_frontend_requires_current_protected_main(self, verified):
