@@ -26,10 +26,12 @@ Install the adapter and its runtime modules below
 `/usr/local/libexec/secpal/reference-update` in a root-owned directory
 with no developer write access. Install the pinned GitHub CLI, canonical
 governance checkout, its dependencies, and the official Node runtime
-under the same directory. Root fetches protected GitHub metadata
-directly. Only the exact OCI ZIP download uses the existing authenticated
-account as an unprivileged process. Root verifies the independently
-observed ZIP digest and existing signed publisher evidence before import.
+under the same directory. The pinned GitHub CLI performs bounded read-only
+metadata and exact OCI ZIP requests as the existing unprivileged artifact
+account using its existing GitHub authentication. Root validates protected
+refs, verifies the observed ZIP digest and signed publisher evidence, and
+makes the activation decision. An unchanged release needs one current
+protected Deployment head read per timer run.
 The service keeps temporary downloads private. It stages only the verified OCI
 archive in its systemd runtime directory so the existing rootless Podman mount
 namespace can open it. systemd removes the directory when the service stops.
