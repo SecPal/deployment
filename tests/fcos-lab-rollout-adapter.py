@@ -45,7 +45,8 @@ class AdapterContract(unittest.TestCase):
                     self.assertEqual(args[args.index(flag) + 1], SOURCE)
                 self.assertIn("--deny-self-hosted-runners", args)
 
-            with self.assertRaisesRegex(ValueError, "independent scope signer"):
+            with (patch("fcos_lab_rollout_adapter.HOTFIX_SCOPE_SIGNER", None),
+                  self.assertRaisesRegex(ValueError, "independent scope signer")):
                 verify_attestation("gh", "proof", "bundle", SOURCE, {}, "api", scope=True)
             with (patch("fcos_lab_rollout_adapter.HOTFIX_SCOPE_SIGNER", "b" * 40),
                   patch("fcos_lab_rollout_adapter.subprocess.run") as run):

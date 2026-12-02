@@ -47,8 +47,8 @@ API_IMAGE = "ghcr.io/secpal/api"
 API_ARCHIVE = "oci-archive-v1"
 HOTFIX_BRANCH = "security/deployment-93-openssl-composer-native"
 HOTFIX_BASELINE = "abb3bed3db54aa20335e054342ffa5f55b09b1be"
-HOTFIX_SOURCE = None
-HOTFIX_SCOPE_SIGNER = None
+HOTFIX_SOURCE = "b1a77f7ed99a2f872788ba1c68df9bbcf7ee2e99"
+HOTFIX_SCOPE_SIGNER = "e9892dcf0841cd7d6f3e54447eed922576c3ca09"
 HOTFIX_SCOPE_WORKFLOW = "SecPal/deployment/.github/workflows/attest-api93-hotfix-scope.yml"
 # Git blob identity of the exact SHA-256-checked lockfile admitted by the independent signer.
 HOTFIX_LOCK_BLOB = "548c1993cb96e1078c16b9713c13729751d50e9a"
