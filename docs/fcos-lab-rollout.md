@@ -797,6 +797,40 @@ reboot. Verify SELinux and rootless Podman/Quadlet before assigning a workload.
 Use the scoped helper's installed runbook at
 `/usr/local/share/doc/secpal-test-network/README.txt`.
 
+Before workload assignment, capture the boot storage layout on the installed
+host as part of the same host acceptance. Run these read-only commands:
+
+```sh
+findmnt --mountpoint /boot --noheadings --output TARGET,SOURCE,FSTYPE
+lsblk -b -o PATH,TYPE,SIZE,PARTLABEL,FSTYPE,MOUNTPOINTS
+df -B1 --output=source,size,avail,target /boot
+```
+
+Require an exact, separate `/boot` mount. Match its source to the installed
+disk's boot partition in `lsblk` and to the `df` row whose target is `/boot`.
+Record the partition size, filesystem capacity and available bytes. Compare
+the layout with the admitted native image, boot mode and any partition
+preservation requirements. Record whether the boot partition meets the 1 GiB
+target (1073741824 bytes). A smaller stock partition requires explicit
+documentation in the host evidence, including the actual capacity and the
+applicable boot-space monitoring.
+
+Use the signed Stable Metal image layout for new x86_64 and aarch64
+installations until a larger supported layout has been qualified on both
+architectures. The stock layout places boot immediately before root. Ignition
+can resize an existing partition into adjacent space and cannot move that
+following partition. The installer save-partlabel and save-partindex options
+preserve existing partitions and do not resize the image's boot partition.
+Moving the root boundary and reconstructing the boot layout would require a
+separate installation procedure and boot qualification for each architecture.
+Track the stock-image change in [FCOS #1465] and the resize procedure in
+[FCOS documentation #410]. The [FCOS storage documentation] describes the
+supported partitioning and preservation options.
+
+[FCOS #1465]: https://github.com/coreos/fedora-coreos-tracker/issues/1465
+[FCOS documentation #410]: https://github.com/coreos/fedora-coreos-docs/issues/410
+[FCOS storage documentation]: https://docs.fedoraproject.org/en-US/fedora-coreos/storage/
+
 ### Inputs that must survive the old secpal.dev
 
 Make the following checks from a separate, authorized workstation or
