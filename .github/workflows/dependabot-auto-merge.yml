@@ -24,8 +24,9 @@ permissions:
   checks: read
   statuses: read
   attestations: read
+# Cancel redundant runs for the same head. Delayed events for older heads use a different group.
 concurrency:
-  group: ${{ github.repository }}-dependabot-auto-merge-${{ github.event.pull_request.number }}
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
   cancel-in-progress: true
 jobs:
   auto-merge:

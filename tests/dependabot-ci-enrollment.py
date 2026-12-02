@@ -19,6 +19,11 @@ class EnrollmentContract(unittest.TestCase):
             self.assertIn(event, trigger['types'])
         self.assertNotIn('pull_request', workflow['on'])
         self.assertEqual(workflow['concurrency']['cancel-in-progress'], 'true')
+        self.assertEqual(
+            workflow['concurrency']['group'],
+            'dependabot-auto-merge-${{ github.event.pull_request.number }}-'
+            '${{ github.event.pull_request.head.sha }}',
+        )
         job = workflow['jobs']['auto-merge']
         for key in ['if', 'steps', 'secrets']:
             self.assertNotIn(key, job)
