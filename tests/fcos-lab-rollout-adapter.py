@@ -60,7 +60,7 @@ class AdapterContract(unittest.TestCase):
         from fcos_lab_rollout_adapter import HOTFIX_BASELINE, HOTFIX_BRANCH, hotfix_head
 
         branch = {"name": HOTFIX_BRANCH, "protected": True, "commit": {
-            "sha": SOURCE, "commit": {"verification": {"verified": True}},
+            "sha": SOURCE, "commit": {"verification": {"verified": True}}, "parents": [{"sha": HOTFIX_BASELINE}],
         }}
         files = [{"filename": name, "status": "modified"} for name in (
             "docker/nginx/Containerfile", "docker/php-fpm/Containerfile", "docker/sqlite/build.sh",
@@ -74,6 +74,11 @@ class AdapterContract(unittest.TestCase):
             with (patch("fcos_lab_rollout_adapter.github_json", side_effect=[branch, outside_scope]),
                   self.assertRaisesRegex(ValueError, "hotfix changed files outside")):
                 hotfix_head("gh")
+            for parents in ([], [{"sha": "c" * 40}], [{"sha": HOTFIX_BASELINE}, {"sha": "c" * 40}]):
+                wrong_parent = dict(branch, commit=dict(branch["commit"], parents=parents))
+                with (patch("fcos_lab_rollout_adapter.github_json", side_effect=[wrong_parent, comparison]),
+                      self.assertRaisesRegex(ValueError, "protected API hotfix head")):
+                    hotfix_head("gh")
             with (patch("fcos_lab_rollout_adapter.github_json", return_value=dict(branch, protected=False)),
                   self.assertRaisesRegex(ValueError, "protected API hotfix head")):
                 hotfix_head("gh")
