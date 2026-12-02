@@ -506,6 +506,40 @@ class AdapterContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             backend_declaration(json.loads(original), helper.replace("backend_step start-background ", ""))
 
+    def test_fresh_dispatch_requires_every_bounded_operation(self):
+        from fcos_lab_rollout_adapter import fresh_declaration
+
+        root = Path(__file__).resolve().parents[1]
+        helper = (root / "scripts/fcos-lab-adopt-fresh-baseline.sh").read_text()
+        original = (root / ".secpal/evidence-architecture.json").read_text()
+        declaration = fresh_declaration(json.loads(original), helper)
+        ids = {entry["id"] for entry in declaration["external_operations"]}
+        self.assertIn("fcos-lab-fresh.predecessor", ids)
+        self.assertIn("fcos-lab-fresh.reset-volumes", ids)
+        with self.assertRaisesRegex(ValueError, "fresh diagnostic coverage"):
+            fresh_declaration(json.loads(original), helper.replace("fresh_phase reset-volumes\n", ""))
+
+    def test_fresh_predecessor_drift_stops_dispatch_before_any_reset(self):
+        root = Path(__file__).resolve().parents[1]
+        helper = (root / "scripts/fcos-lab-adopt-fresh-baseline.sh").read_text()
+        body = helper.split("if [[ ! -e $stage/resetting ]]; then\n", 1)[1].split("\nfi", 1)[0]
+        stub = """set -euo pipefail
+check_installed() { return 1; }
+matches() { return 0; }
+migrations_idle() { return 0; }
+sql() { printf '%s' "$cluster"; }
+backend_ledger_hash() { printf '%s' 650271e203e03a473618dbe7f7bcb1e9e9a26e4627ce4a27cef2c7f932e87e93; }
+cluster=123
+previous='{}'
+store=$1
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "cluster-id").write_text("123\n")
+            result = subprocess.run(["bash", "-c", stub + body + "\nprintf 'would reset\\n'", "predecessor", directory],
+                                    capture_output=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, b"")
+
     def test_backend_pin_is_complete_and_backend_proof_uses_the_existing_prepare_operation(self):
         fields = {"API_SOURCE_COMMIT": SOURCE, "API_DIGEST": DIGEST,
                   "PHP_FPM_DIGEST": "sha256:" + "6" * 64, "API_PAIR_DIGEST": "sha256:" + "7" * 64,
@@ -587,34 +621,50 @@ class AdapterContract(unittest.TestCase):
             with self.subTest(host_pin=host_pin), self.assertRaises(ValueError):
                 check_host_pin("cx23", host_pin)
 
-    def test_release_writes_a_single_child_under_the_exact_witness(self):
+    def test_release_writes_a_single_receipt_in_the_enrolled_membership(self):
         witness = "00000000-0000-4000-8000-000000000001"
-        child = "00000000-0000-4000-8000-000000000002"
-        units = {}
+        receipt = "00000000-0000-4000-8000-000000000002"
+        name = f"FCOS rollout receipt {NEW.fingerprint}"
+        stored = None
+        selected = False
+        tenant = "SecPal development tenant"
 
         def request(site, path, status, *, method="GET", data=None):
+            nonlocal selected, stored
             self.assertEqual(site, "https://api.example.test")
-            base = "/v1/organizational-units"
-            if path == base + "/" + witness:
-                self.assertEqual((method, status), ("GET", 200))
-                return json.dumps({"data": {"id": witness, "name": "FCOS lab rollout witness"}})
-            if path == base + "/" + witness + "/descendants":
-                self.assertEqual((method, status), ("GET", 200))
-                return json.dumps({"data": list(units.values())})
+            if path == "/v1/auth/membership-context":
+                self.assertEqual(status, 200)
+                if method == "PUT":
+                    self.assertEqual(data, {"membership_id": witness})
+                    selected = True
+                return json.dumps({"memberships": [{"membership_id": witness, "status": "active",
+                                                     "selected": selected, "tenant_name": tenant}]})
             if path == "/sanctum/csrf-cookie":
                 self.assertEqual((method, status), ("GET", 204))
                 return ""
-            self.assertEqual((path, method, status), (base, "POST", 201))
-            self.assertEqual(data["parent_id"], witness)
-            self.assertEqual(data["name"], f"FCOS rollout receipt {NEW.fingerprint}")
-            self.assertEqual(data["type"], "company")
-            self.assertFalse(units, "repeated acceptance must not create another child")
-            units[child] = {"id": child, "name": data["name"], "type": data["type"]}
-            return json.dumps({"data": units[child]})
+            self.assertTrue(selected, "the exact enrolled membership must own the write")
+            collection = "/v1/customers"
+            if path.startswith(collection + "?"):
+                self.assertEqual((method, status), ("GET", 200))
+                return json.dumps({"data": [stored] if stored is not None else []})
+            if path == collection + "/" + receipt:
+                self.assertEqual((method, status), ("GET", 200))
+                return json.dumps({"data": stored})
+            self.assertEqual((path, method, status), (collection, "POST", 201))
+            self.assertEqual(data["name"], name)
+            self.assertIsNone(stored, "repeated acceptance must keep the original receipt")
+            stored = {"id": receipt, "name": name}
+            return json.dumps({"data": stored})
 
         for _ in range(2):
             release_witness(request, "https://api.example.test", witness, NEW.fingerprint)
-        self.assertEqual(len(units), 1)
+        self.assertEqual(stored, {"id": receipt, "name": name})
+
+        with self.assertRaisesRegex(ValueError, "enrolled synthetic membership"):
+            release_witness(request, "https://api.example.test", receipt, NEW.fingerprint)
+        tenant = "Different synthetic tenant"
+        with self.assertRaisesRegex(ValueError, "enrolled synthetic membership"):
+            release_witness(request, "https://api.example.test", witness, NEW.fingerprint)
 
     def test_prepare_only_sends_bounded_publisher_evidence(self):
         proof = ({"linux/amd64": DIGEST}, b"index", b"bundle")
