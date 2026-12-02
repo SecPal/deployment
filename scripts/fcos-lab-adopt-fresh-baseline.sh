@@ -8,8 +8,19 @@ set -Eeuo pipefail
 umask 077
 procedure=$(readlink -f -- "${BASH_SOURCE[0]}")
 cd /
-[[ $EUID == 0 && $# == 4 ]] || exit 64
-target=$1 stage=$2 revision=$3 operation=$4
+[[ $EUID == 0 && $# == 5 ]] || exit 64
+target=$1 stage=$2 revision=$3 operation=$4 dispatched=$5
+fresh_phase() { phase=$1; }
+fresh_exit() {
+    local status=$?
+    if [[ -n ${seed_path:-} ]]; then
+        runtime podman exec "$slot-php-fpm" rm -f -- "$seed_path" >/dev/null 2>&1 || :
+    fi
+    if ((status != 0)); then printf 'FCOS Lab operation failed: fcos-lab-fresh.%s\n' "$phase" >&2; fi
+}
+fresh_phase admission
+trap fresh_exit EXIT
+[[ $dispatched =~ ^[a-f0-9]{64}$ && $(sha256sum < "$procedure") == "$dispatched  -" ]]
 case "$target:$(uname -m)" in
     cx23:x86_64) cluster=7710251108046708761 platform=linux/amd64 ;;
     cx33:x86_64) cluster=7710259205002502169 platform=linux/amd64 ;;
@@ -23,7 +34,6 @@ guest=/usr/local/libexec/secpal-fcos-lab-rollout/guest
 [[ $(stat -c '%u %g %a' "$guest") == '0 0 755' && ! -L $guest ]]
 # shellcheck source=scripts/fcos-lab-rollout-guest.sh
 source "$guest"
-trap 'printf "Fresh SecPal enrollment stopped on %s at line %s\n" "$target" "$LINENO" >&2' ERR
 trusted_directory "$store" '0 0 700'
 [[ -f $policy && ! -L $policy && $(stat -c '%u %g %a' "$policy") == '0 0 600' ]]
 jq -e 'keys == ["foundation","host","machine_id","witness"]' "$policy" >/dev/null
@@ -45,6 +55,7 @@ mapfile -t pins < <(backend_pins "$revision")
    $(frontend_field "$revision" FRONTEND_DIGEST "$digest") == "$front_index" ]]
 wanted=$(fingerprint "$revision")
 admitted "$revision" "$wanted"
+fresh_phase archive
 for path in proof nginx.tar fpm.tar streets.csv current-guest; do
     [[ -f $stage/$path && ! -L $stage/$path && $(stat -c %u "$stage/$path") == 0 ]]
 done
@@ -72,9 +83,10 @@ for role in nginx fpm; do
     images=$(jq -c --arg role "$role" --arg ref "$ref" --arg config "$identity" \
         '.[$role]={ref:$ref,config:$config}' <<< "$images")
 done
+fresh_phase predecessor
 previous=$(cat "$store/accepted.json")
 if [[ $(jq -er .revision <<< "$previous") == "$revision" ]]; then
-    check_installed && matches "$previous" && migrations_idle
+    check_installed && matches "$previous" && migrations_idle || exit 1
     jq -cn --arg target "$target" --arg fingerprint "$wanted" --arg membership "$(jq -er .witness "$policy")" \
         '{target:$target,fingerprint:$fingerprint,membership:$membership,already_enrolled:true}'
     exit
@@ -86,7 +98,7 @@ front_ref=$(jq -er .ref <<< "$previous")
 candidate=$(jq -c --arg revision "$revision" --arg fingerprint "$wanted" --arg pair "$pair" --arg expiry "${pins[4]}" \
     --argjson images "$images" '.revision=$revision | .fingerprint=$fingerprint | .backend=($images+{pair:$pair,expires:$expiry})' <<< "$previous")
 if [[ ! -e $stage/resetting ]]; then
-    check_installed && matches "$previous" && migrations_idle
+    check_installed && matches "$previous" && migrations_idle || exit 1
     [[ $(sql 'SELECT system_identifier FROM pg_control_system()') == "$cluster" && $(cat "$store/cluster-id") == "$cluster" ]]
     [[ $(backend_ledger_hash) == 650271e203e03a473618dbe7f7bcb1e9e9a26e4627ce4a27cef2c7f932e87e93 ]]
 fi
@@ -107,6 +119,7 @@ for role in postgres secrets private-storage; do
     [[ $(runtime podman volume inspect --format '{{index .Labels "org.secpal.integration.instance"}}' "$slot-$role") == haproxy01 ]]
 done
 # Stop only the enrolled workload. Other host services and the existing archive custody remain outside the transaction.
+fresh_phase stop-workloads
 touch "$stage/resetting"
 runtime systemctl --user --job-mode=ignore-requirements stop "$slot-gateway.socket" "$slot-gateway.service" \
     "$slot-api.service" "$slot-php-fpm.service" "$slot-worker-general.service" "$slot-worker-hash-chain.service" \
@@ -118,7 +131,9 @@ runtime systemctl --user stop "$slot-postgres-volume.service" "$slot-secrets-vol
 for role in postgres secrets private-storage; do
     [[ -z $(runtime podman ps -a --filter "volume=$slot-$role" --format '{{.Names}}') ]]
 done
+fresh_phase reset-volumes
 runtime podman volume rm "$slot-postgres" "$slot-secrets" "$slot-private-storage"
+fresh_phase initialize
 identity=$slot-global-identity-roots
 [[ ! -e $units/$identity.volume ]]
 identity_root=/run/secpal/global-identity-roots
@@ -166,35 +181,41 @@ for ((i=0;i<60;i++)); do
 done
 new_cluster=$(sql 'SELECT system_identifier FROM pg_control_system()')
 [[ $new_cluster =~ ^[0-9]+$ && $new_cluster != "$cluster" ]]
+fresh_phase migration
 runtime bash "$roles_helper" migrate haproxy01
+fresh_phase seed
 runtime systemctl --user --job-mode=ignore-dependencies start "$slot-php-fpm.service"
 seed_path=/app/storage/app/private/.fresh-openplz.csv
 # The path argument is expanded by the process inside the container.
 # shellcheck disable=SC2016
 runtime podman exec -i "$slot-php-fpm" sh -ec 'umask 077; cat > "$1"' -- "$seed_path" < "$stage/streets.csv"
-trap 'runtime podman exec "$slot-php-fpm" rm -f -- "$seed_path" >/dev/null 2>&1 || :' EXIT
 runtime podman exec "$slot-php-fpm" php artisan identity:bootstrap integration-fixture 1 --force --no-interaction >&2
 runtime podman exec -e "ADDRESS_DATA_SETUP_SOURCE_PATH=$seed_path" "$slot-php-fpm" php artisan db:seed --force --no-interaction >&2
 printf '%s\n' "$password" | runtime podman exec -i "$slot-php-fpm" php artisan identity:seed-preview --no-interaction >&2
 unset password
 runtime podman exec "$slot-php-fpm" rm -f -- "$seed_path"
-trap - EXIT
+unset seed_path
 witness=$(sql "SELECT m.id FROM tenant_memberships AS m JOIN tenants AS t ON t.id=m.tenant_id
     WHERE m.user_id IS NOT NULL AND m.state='active' AND NOT m.is_suspended AND t.name='SecPal development tenant'")
 [[ $witness =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]
 [[ $(backend_ledger_hash) == add031b713105ebedd9ec674ca9d06e1416a12e73b8d3daefbadb36496ac5177 ]]
 migrations_idle
 [[ $(sql "SELECT NOT rolcanlogin FROM pg_roles WHERE rolname='secpal_poc_migrate'") == t ]]
+fresh_phase start-workloads
 runtime systemctl --user --job-mode=ignore-dependencies start "$slot-api.service" "$slot-worker-general.service" \
     "$slot-worker-hash-chain.service" "$slot-scheduler.service"
 runtime systemctl --user start "$slot-gateway.socket" "$slot-gateway.service"
 # Enroll using the protected guest probe for the current membership contract.
-# shellcheck source=scripts/fcos-lab-rollout-guest.sh
+fresh_phase guest-health
+# The same functions are declared by the first sourced guest. The selected
+# revision changes the membership check used for this acceptance.
+# shellcheck source=/dev/null
 source "$stage/current-guest"
 printf '%s\n' "$new_cluster" > "$store/cluster-id"
 frozen_layout > "$store/layout"
 unchanged_roles fixed > "$store/roles"
-check_installed && matches "$candidate" && health "$candidate"
+check_installed && matches "$candidate" && health "$candidate" || exit 1
+fresh_phase enrollment
 new_policy=$(mktemp "${policy%/*}/.guest-baseline.XXXXXXXX")
 jq --arg foundation "$revision" --arg membership "$witness" '.foundation=$foundation | .witness=$membership' "$policy" > "$new_policy"
 chmod 0600 "$new_policy"

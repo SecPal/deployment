@@ -300,6 +300,29 @@ def admit_backend_dispatch(repo, release):
     admit_dispatch(repo, release, describe)
 
 
+def fresh_declaration(declaration, helper):
+    stages = set(re.findall(r"^fresh_phase ([a-z][a-z-]+)$", helper, re.MULTILINE))
+    required = {"admission", "archive", "predecessor", "stop-workloads", "reset-volumes", "initialize",
+                "migration", "seed", "start-workloads", "guest-health", "enrollment"}
+    if stages != required:
+        raise ValueError("fresh diagnostic coverage differs from the closed operation set")
+    if any(entry["id"].startswith("fcos-lab-fresh.") for entry in declaration["external_operations"]):
+        raise ValueError("fresh diagnostic scope is already declared")
+    for stage in sorted(stages | {"controller-dispatch", "guest-transport", "https-health"}):
+        identifier = "fcos-lab-fresh." + stage
+        declaration["external_operations"].append({
+            "id": identifier, "reachable": True, "fallible": True, "trusted": True,
+            "diagnostic_identity": {"id": identifier, "kind": "semantic"},
+        })
+    return declaration
+
+
+def admit_fresh_dispatch(repo, release):
+    helper = git(repo, "show", f"{release.revision}:scripts/fcos-lab-adopt-fresh-baseline.sh")
+    admit_dispatch(repo, release, lambda declaration: fresh_declaration(declaration, helper.decode()))
+    return hashlib.sha256(helper).hexdigest()
+
+
 PROPOSAL_STAGES = frozenset({
     "guest-observation", "publisher-read", "scanner-refresh", "security-comparison", "proposal-write",
 })

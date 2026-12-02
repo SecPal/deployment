@@ -506,6 +506,40 @@ class AdapterContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             backend_declaration(json.loads(original), helper.replace("backend_step start-background ", ""))
 
+    def test_fresh_dispatch_requires_every_bounded_operation(self):
+        from fcos_lab_rollout_adapter import fresh_declaration
+
+        root = Path(__file__).resolve().parents[1]
+        helper = (root / "scripts/fcos-lab-adopt-fresh-baseline.sh").read_text()
+        original = (root / ".secpal/evidence-architecture.json").read_text()
+        declaration = fresh_declaration(json.loads(original), helper)
+        ids = {entry["id"] for entry in declaration["external_operations"]}
+        self.assertIn("fcos-lab-fresh.predecessor", ids)
+        self.assertIn("fcos-lab-fresh.reset-volumes", ids)
+        with self.assertRaisesRegex(ValueError, "fresh diagnostic coverage"):
+            fresh_declaration(json.loads(original), helper.replace("fresh_phase reset-volumes\n", ""))
+
+    def test_fresh_predecessor_drift_stops_dispatch_before_any_reset(self):
+        root = Path(__file__).resolve().parents[1]
+        helper = (root / "scripts/fcos-lab-adopt-fresh-baseline.sh").read_text()
+        body = helper.split("if [[ ! -e $stage/resetting ]]; then\n", 1)[1].split("\nfi", 1)[0]
+        stub = """set -euo pipefail
+check_installed() { return 1; }
+matches() { return 0; }
+migrations_idle() { return 0; }
+sql() { printf '%s' "$cluster"; }
+backend_ledger_hash() { printf '%s' 650271e203e03a473618dbe7f7bcb1e9e9a26e4627ce4a27cef2c7f932e87e93; }
+cluster=123
+previous='{}'
+store=$1
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "cluster-id").write_text("123\n")
+            result = subprocess.run(["bash", "-c", stub + body + "\nprintf 'would reset\\n'", "predecessor", directory],
+                                    capture_output=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, b"")
+
     def test_backend_pin_is_complete_and_backend_proof_uses_the_existing_prepare_operation(self):
         fields = {"API_SOURCE_COMMIT": SOURCE, "API_DIGEST": DIGEST,
                   "PHP_FPM_DIGEST": "sha256:" + "6" * 64, "API_PAIR_DIGEST": "sha256:" + "7" * 64,
