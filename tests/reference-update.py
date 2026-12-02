@@ -30,11 +30,15 @@ class ReferenceContract(unittest.TestCase):
             output.write(reply)
 
         with (patch("reference_update.run", side_effect=read) as run,
+              patch("reference_update.verified_forge_cli") as verify,
               patch("reference_update.as_user", side_effect=lambda account, args: [account, *args]) as account):
             self.assertEqual(forge("gh", endpoint), {"protected": True})
             self.assertEqual(account.call_args.args[0], "artifact")
-            self.assertEqual(account.call_args.args[1],
+            command = account.call_args.args[1]
+            self.assertIn("GH_PROMPT_DISABLED=1", command)
+            self.assertEqual(command[-8:],
                              ["gh", "api", "--hostname", "github.com", "--method", "GET", "--include", endpoint])
+            verify.assert_called_once_with("gh")
             run.assert_called_once()
 
     def test_reference_forge_reports_rate_limit_without_revealing_the_response(self):
@@ -43,6 +47,7 @@ class ReferenceContract(unittest.TestCase):
             raise CalledProcessError(1, arguments)
 
         with (patch("reference_update.run", side_effect=limited),
+              patch("reference_update.verified_forge_cli"),
               patch("reference_update.as_user", return_value=["codex"]),
               self.assertRaisesRegex(ValueError, "^github_rate_limit$")):
             forge("gh", "repos/SecPal/deployment/branches/main")
@@ -58,6 +63,7 @@ class ReferenceContract(unittest.TestCase):
             output.write(b'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"workflow_runs":[]}')
 
         with (patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", source),
+              patch("reference_update.verified_forge_cli"),
               patch("reference_update.as_user", side_effect=lambda account, args: [account, *args]),
               patch("reference_update.run", side_effect=read)):
             self.assertEqual(forge("gh", endpoint), {"workflow_runs": []})

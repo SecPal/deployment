@@ -8,6 +8,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import fcntl
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -66,6 +67,17 @@ def failure_kind(error):
     return str(error) if isinstance(error, ForgeError) else type(error).__name__
 
 
+@lru_cache(maxsize=1)
+def verified_forge_cli(gh):
+    publisher.verified_gh(Path(gh), {"PATH": "/usr/bin:/bin", "GH_PROMPT_DISABLED": "1"})
+
+
+def artifact_cli(gh, *arguments):
+    verified_forge_cli(gh)
+    return as_user("artifact", ["/usr/bin/env", "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1",
+                                "GH_NO_EXTENSION_UPDATE_NOTIFIER=1", "GH_TELEMETRY=false", gh, *arguments])
+
+
 def forge(gh, endpoint):
     hotfix_endpoint = "repos/SecPal/api/branches/" + quote(publisher.HOTFIX_BRANCH, safe="")
     allowed_hotfix = endpoint == hotfix_endpoint or (
@@ -74,7 +86,7 @@ def forge(gh, endpoint):
     if not allowed_hotfix and not re.fullmatch(
             r"repos/SecPal/(deployment|frontend|api)/[a-zA-Z0-9._/?&=-]+", endpoint):
         raise ValueError("unexpected reference forge route")
-    reader = as_user("artifact", [gh, "api", "--hostname", "github.com", "--method", "GET", "--include", endpoint])
+    reader = artifact_cli(gh, "api", "--hostname", "github.com", "--method", "GET", "--include", endpoint)
     body_limit = 2 * 1024 * 1024
     output_limit = body_limit + 16 * 1024
     with tempfile.TemporaryFile() as output:
@@ -118,8 +130,8 @@ def publisher_zip(gh, product, artifact, output, limit):
     # No developer-owned executable, metadata or credential enters the root process.
     if product not in {"api", "frontend"} or type(artifact) is not int or artifact <= 0:
         raise ValueError("invalid publisher artifact identity")
-    reader = as_user("artifact", [gh, "api", "--hostname", "github.com", "--method", "GET",
-                                  f"repos/SecPal/{product}/actions/artifacts/{artifact}/zip"])
+    reader = artifact_cli(gh, "api", "--hostname", "github.com", "--method", "GET",
+                          f"repos/SecPal/{product}/actions/artifacts/{artifact}/zip")
     run(["/usr/bin/prlimit", f"--fsize={limit}:{limit}", "--", *reader], timeout=220, output=output)
 
 
@@ -352,7 +364,6 @@ def main():
                 print("reference-update: existing reference transaction holds the lock", flush=True)
                 return 0
             repo, latest = fetch_release(STATE)
-            publisher.verified_gh(GH, {"PATH": "/usr/bin:/bin", "GH_PROMPT_DISABLED": "1"})
             if protected_head("deployment") != latest.revision:
                 raise ValueError("protected deployment source differs from the fetched source")
             publisher.admit_dispatch(repo, latest, describe)
