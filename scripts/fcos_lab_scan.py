@@ -5,7 +5,7 @@
 """Reevaluate signed Lab OCI inputs against a single current scanner snapshot."""
 
 from contextlib import ExitStack, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 from importlib.util import module_from_spec, spec_from_file_location
 import json
@@ -145,9 +145,35 @@ class ScanSnapshot:
             grype = self.extract(self.grype_archive, "grype", "sha256:" + pins["GRYPE_ARCHIVE_SHA256"])
             self.command(grype, ["db", "update"], environment={"GRYPE_DB_CACHE_DIR": str(self.databases / "grype"),
                                                               "GRYPE_CHECK_FOR_APP_UPDATE": "false"})
-            for operation in ("--download-db-only", "--download-java-db-only"):
-                self.trivy_command(["image", operation, "--cache-dir", str(self.cache)])
+            policy = json.loads((governance / "policies/vulnerability-triage-v1.json").read_bytes())
+            maximum_age = timedelta(hours=policy["evidence_health"]["maximum_database_age_hours"])
+            self.refresh_trivy_database("--download-db-only", "db", maximum_age)
+            self.refresh_trivy_database("--download-java-db-only", "java-db", maximum_age)
         self.trivy_database = self.trivy_snapshot()
+
+    def refresh_trivy_database(self, operation, directory, maximum_age):
+        def stale(cache):
+            metadata = json.loads((cache / directory / "metadata.json").read_bytes())
+            return datetime.now(timezone.utc) - datetime.fromisoformat(metadata["UpdatedAt"]) > maximum_age
+
+        argv = ["image", operation, "--cache-dir"]
+        self.trivy_command([*argv, str(self.cache)])
+        if not stale(self.cache):
+            return
+        # The vendor's next update can be later than the admission deadline.
+        with TemporaryDirectory(prefix="trivy-refresh-", dir=self.cache.parent) as temporary:
+            staged = Path(temporary)
+            self.trivy_command([*argv, str(staged)])
+            if stale(staged):
+                raise ValueError("Trivy database remains older than the security policy")
+            active = self.cache / directory
+            previous = staged / "previous"
+            active.rename(previous)
+            try:
+                (staged / directory).rename(active)
+            except OSError:
+                previous.rename(active)
+                raise
 
     def extract(self, archive, name, expected):
         if not archive.is_file() or archive.stat().st_size > ARCHIVE_MAX or digest(archive) != expected:

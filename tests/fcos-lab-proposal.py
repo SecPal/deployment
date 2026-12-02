@@ -75,6 +75,60 @@ class ProposalContract(unittest.TestCase):
             self.assertIsNone(archived_selection("api", installed, Path("/trusted/gh")))
             compare.assert_not_called()
 
+    def test_vendor_cache_is_refreshed_when_older_than_security_policy(self):
+        from datetime import datetime, timedelta, timezone
+        from tempfile import TemporaryDirectory
+        from fcos_lab_scan import ScanSnapshot
+
+        now = datetime.now(timezone.utc)
+        maximum_age = timedelta(hours=48)
+        operation = "--download-java-db-only"
+
+        def write_database(cache, generated_at):
+            target = cache / "java-db"
+            target.mkdir(exist_ok=True)
+            (target / "metadata.json").write_text(json.dumps({
+                "UpdatedAt": generated_at.isoformat(),
+                "NextUpdate": (now + timedelta(hours=12)).isoformat(),
+            }))
+            (target / "trivy-java.db").write_text(generated_at.isoformat())
+
+        with TemporaryDirectory() as temporary:
+            scanner = ScanSnapshot.__new__(ScanSnapshot)
+            scanner.cache = Path(temporary) / "cache"
+            scanner.cache.mkdir()
+            stale = now - timedelta(hours=60)
+            write_database(scanner.cache, stale)
+            attempted = []
+
+            def download(args):
+                self.assertEqual(args[:3], ["image", operation, "--cache-dir"])
+                cache = Path(args[3])
+                attempted.append(cache)
+                if cache != scanner.cache:
+                    write_database(cache, now)
+
+            scanner.trivy_command = download
+            scanner.refresh_trivy_database(operation, "java-db", maximum_age)
+            self.assertEqual(attempted[0], scanner.cache)
+            self.assertNotEqual(attempted[1], scanner.cache)
+            self.assertEqual((scanner.cache / "java-db" / "trivy-java.db").read_text(), now.isoformat())
+            attempted.clear()
+            scanner.refresh_trivy_database(operation, "java-db", maximum_age)
+            self.assertEqual(attempted, [scanner.cache])
+
+            write_database(scanner.cache, stale)
+
+            def download_stale(args):
+                cache = Path(args[3])
+                if cache != scanner.cache:
+                    write_database(cache, stale)
+
+            scanner.trivy_command = download_stale
+            with self.assertRaisesRegex(ValueError, "older than the security policy"):
+                scanner.refresh_trivy_database(operation, "java-db", maximum_age)
+            self.assertEqual((scanner.cache / "java-db" / "trivy-java.db").read_text(), stale.isoformat())
+
     def test_matched_scanner_snapshot_is_required_for_protected_pins(self):
         from fcos_lab_scan import compare_material
         previous = {("frontend", "linux/amd64"): (OLD.index, None, None)}
