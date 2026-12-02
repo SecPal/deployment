@@ -29,7 +29,7 @@ import tarfile
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlencode
 from urllib.request import (
     HTTPRedirectHandler, HTTPSHandler, HTTPCookieProcessor, ProxyHandler, Request, build_opener,
 )
@@ -1185,34 +1185,44 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def release_witness(request, api, record, fingerprint):
-    collection = "/v1/organizational-units"
-    path = f"{collection}/{record}"
-    parent = json.loads(request(api, path, 200))["data"]
-    if parent["id"] != record or parent["name"] != "FCOS lab rollout witness":
-        raise ValueError("organisation is not the designated synthetic witness")
-    name = f"FCOS rollout receipt {fingerprint}"
-
-    def descendants():
-        values = json.loads(request(api, path + "/descendants", 200))["data"]
-        present = [item for item in values if item["name"] == name]
-        if len(present) > 1 or (present and present[0]["type"] != "company"):
-            raise ValueError("ambiguous synthetic rollout receipt")
-        return str(UUID(present[0]["id"])) if present else None
-
-    if descendants() is None:
+def release_witness(request, api, membership, fingerprint):
+    context = "/v1/auth/membership-context"
+    available = json.loads(request(api, context, 200))["memberships"]
+    if len(available) != 1 or available[0]["membership_id"] != membership or available[0]["status"] != "active":
+        raise ValueError("unexpected enrolled synthetic membership")
+    if available[0]["selected"] is not True:
         request(api, "/sanctum/csrf-cookie", 204)
-        response = json.loads(request(api, collection, 201, method="POST",
-                                      data={"type": "company", "name": name, "parent_id": record}))
-        created = str(UUID(response["data"]["id"]))
-        if descendants() != created:
-            raise ValueError("synthetic rollout receipt did not persist under the witness")
+        selection = json.loads(request(api, context, 200, method="PUT", data={"membership_id": membership}))
+        chosen = [item["membership_id"] for item in selection["memberships"] if item["selected"] is True]
+        if chosen != [membership]:
+            raise ValueError("the enrolled synthetic membership was not selected")
+    collection = "/v1/customers"
+    name = f"FCOS rollout receipt {fingerprint}"
+    query = collection + "?" + urlencode({"per_page": 2, "search": name})
 
+    def recorded():
+        rows = [item for item in json.loads(request(api, query, 200))["data"] if item["name"] == name]
+        if len(rows) > 1:
+            raise ValueError("ambiguous synthetic rollout receipt")
+        return str(UUID(rows[0]["id"])) if rows else None
+
+    receipt = recorded()
+    if receipt is None:
+        request(api, "/sanctum/csrf-cookie", 204)
+        address = {"street": "Testweg", "house_number": "1", "city": "Berlin", "postal_code": "10115", "country": "DE"}
+        response = json.loads(request(api, collection, 201, method="POST",
+                                      data={"name": name, "billing_address": address}))
+        receipt = str(UUID(response["data"]["id"]))
+        if recorded() != receipt:
+            raise ValueError("synthetic rollout receipt did not persist")
+    observed = json.loads(request(api, f"{collection}/{receipt}", 200))["data"]
+    if observed["id"] != receipt or observed["name"] != name:
+        raise ValueError("synthetic rollout receipt differs from the accepted release")
 
 def health(domain, address, settings, release):
-    if set(settings) != {"email", "password", "organisation"}:
+    if set(settings) != {"email", "password", "membership"}:
         raise ValueError("invalid synthetic witness configuration")
-    record = str(UUID(settings["organisation"]))
+    membership = str(UUID(settings["membership"]))
     app = f"https://app.{domain}"
     api = f"https://api.{domain}"
     cookies = http.cookiejar.CookieJar()
@@ -1253,7 +1263,7 @@ def health(domain, address, settings, release):
     request(api, "/v1/auth/login", 200, method="POST",
             data={"email": settings["email"], "password": settings["password"]})
     request(api, "/v1/me", 200)
-    release_witness(request, api, record, release.fingerprint)
+    release_witness(request, api, membership, release.fingerprint)
 
 
 def main():

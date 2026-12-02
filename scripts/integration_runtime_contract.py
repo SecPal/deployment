@@ -506,9 +506,9 @@ def health_lines(role: str) -> tuple[str, ...]:
     if health is None:
         raise ValueError(f"role has no health contract: {role}")
     return health.quadlet_lines()
-LAB_API_SOURCE_COMMIT = "abb3bed3db54aa20335e054342ffa5f55b09b1be"
-LAB_API_DIGEST = "sha256:375679b2174e507feb195bea2f9015d7210773bbdc597b170c72926656486dac"
-LAB_PHP_FPM_DIGEST = "sha256:dcef68d7be40e8b4810e10cc526cd05b14562f80a30cb24b225a931a65555c41"
-LAB_API_PAIR_DIGEST = "sha256:fec1bf683cc4cb545d0b7e1af7038b0b5f317499388b22f828c9b5735c3e4c1e"
-LAB_API_VEX_EXPIRES_AT = "2026-11-27T01:07:25Z"
+LAB_API_SOURCE_COMMIT = "eedacc0fc66a4bd59ded0fc8b71b8e9490c2c946"
+LAB_API_DIGEST = "sha256:9bb6663c82674aac2bcebfc3a1ab22add7e99d58e9acd548a28a20f20e7143ba"
+LAB_PHP_FPM_DIGEST = "sha256:1f65a65d07831d44cbf777edc21189cde04c61a62cbbe9037c62bf965bbdc6a5"
+LAB_API_PAIR_DIGEST = "sha256:ea2c5becb61b6381d113a45abe92c7ff5309b92ca930811d1161c70c67c9e73a"
+LAB_API_VEX_EXPIRES_AT = "2026-12-03T07:01:58Z"
 LAB_API_TRANSPORT = "oci-archive-v1"
