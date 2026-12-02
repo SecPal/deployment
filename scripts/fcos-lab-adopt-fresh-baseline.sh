@@ -85,10 +85,22 @@ for role in nginx fpm; do
 done
 fresh_phase predecessor
 previous=$(cat "$store/accepted.json")
-if [[ $(jq -er .revision <<< "$previous") == "$revision" ]]; then
+if [[ $(jq -er .fingerprint <<< "$previous") == "$wanted" ]]; then
+    enrolled=$(jq -er .revision <<< "$previous")
+    admitted "$enrolled" "$wanted"
+    jq -e --arg pair "$pair" --argjson images "$images" \
+        '.backend.pair==$pair and .backend.nginx==$images.nginx and .backend.fpm==$images.fpm' <<< "$previous" >/dev/null
     check_installed && matches "$previous" && migrations_idle || exit 1
+    if [[ $operation == stage ]]; then
+        jq -cn --arg host "$target" --arg fingerprint "$wanted" --argjson images "$images" '$ARGS.named'
+        exit
+    fi
+    candidate=$(jq -c --arg revision "$revision" '.revision=$revision' <<< "$previous")
+    persist_accepted "$candidate"
     jq -cn --arg target "$target" --arg fingerprint "$wanted" --arg membership "$(jq -er .witness "$policy")" \
-        '{target:$target,fingerprint:$fingerprint,membership:$membership,already_enrolled:true}'
+        --arg cluster "$(sql 'SELECT system_identifier FROM pg_control_system()')" \
+        --arg schema "$(backend_schema --no-owner --no-privileges)" --arg ledger "$(backend_ledger_hash)" \
+        '$ARGS.named + {already_enrolled:true}'
     exit
 fi
 jq -e --arg image "$front_index" '.revision=="b11bc834f033f580f9e87f3c474ba51d58dccf5e" and .index==$image
@@ -195,6 +207,21 @@ printf '%s\n' "$password" | runtime podman exec -i "$slot-php-fpm" php artisan i
 unset password
 runtime podman exec "$slot-php-fpm" rm -f -- "$seed_path"
 unset seed_path
+# Project the grants through the same membership service used by authenticated context requests.
+runtime podman exec -i "$slot-php-fpm" php >&2 <<'PHP_MEMBERSHIP'
+<?php
+require '/app/vendor/autoload.php';
+$app = require '/app/bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+$account = $app->make(App\Services\GlobalIdentity\GlobalIdentityAccounts::class)->find('test@example.com');
+if ($account === null) exit(1);
+$links = $app->make(App\Repositories\TenantMembershipRepository::class)->forUser($account->id);
+if ($links->count() !== 1) exit(1);
+$link = $links->first();
+if (App\Models\Tenant::query()->whereKey($link->tenant_id)->value('name') !== 'SecPal development tenant') exit(1);
+$verified = $app->make(App\Services\TenantMembershipService::class)->reconcile($link->tenant_id, $account->id);
+if ($verified->id !== $link->id || $verified->state !== App\Enums\TenantMembershipState::Active) exit(1);
+PHP_MEMBERSHIP
 witness=$(sql "SELECT m.id FROM tenant_memberships AS m JOIN tenants AS t ON t.id=m.tenant_id
     WHERE m.user_id IS NOT NULL AND m.state='active' AND NOT m.is_suspended AND t.name='SecPal development tenant'")
 [[ $witness =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]
