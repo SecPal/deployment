@@ -878,6 +878,12 @@ def archived_component_evidence(repo, release, previous, protected_main):
     return None
 
 
+def api_publisher_runs(source):
+    branch = quote(publisher_branch("api", source), safe="")
+    return ("repos/SecPal/api/actions/workflows/publish-container.yml/runs"
+            f"?branch={branch}&head_sha={source}&event=push&status=success&per_page=2")
+
+
 @contextmanager
 def qualified_backend_source(source, gh, *, current=True):
     if re.fullmatch(r"[a-f0-9]{40}", source) is None:
@@ -885,12 +891,11 @@ def qualified_backend_source(source, gh, *, current=True):
     branch = publisher_branch("api", source)
     if current and branch == HOTFIX_BRANCH and hotfix_head(gh) != source:
         raise QualificationUnavailable("the exact protected API hotfix source is unavailable")
-    prefix = "repos/SecPal/api/actions/workflows/publish-container.yml/runs"
     with tempfile.TemporaryDirectory(prefix="fcos-lab-archive-") as temporary:
         root = Path(temporary)
         verification_env = publisher_environment(temporary)
         verified_gh(gh, verification_env)
-        listing = github_json(gh, f"{prefix}?branch={quote(branch, safe='')}&head_sha={source}&event=push&status=success&per_page=2")
+        listing = github_json(gh, api_publisher_runs(source))
         if not listing["workflow_runs"]:
             raise QualificationUnavailable("no qualified candidate for the selected protected API source")
         run, = listing["workflow_runs"]

@@ -61,7 +61,10 @@ def pin(value):
 
 def forge(_gh, endpoint):
     hotfix_endpoint = "repos/SecPal/api/branches/" + quote(publisher.HOTFIX_BRANCH, safe="")
-    if endpoint != hotfix_endpoint and not re.fullmatch(
+    allowed_hotfix = endpoint == hotfix_endpoint or (
+        publisher.HOTFIX_SOURCE is not None and endpoint == publisher.api_publisher_runs(publisher.HOTFIX_SOURCE)
+    )
+    if not allowed_hotfix and not re.fullmatch(
             r"repos/SecPal/(deployment|frontend|api)/[a-zA-Z0-9._/?&=-]+", endpoint):
         raise ValueError("unexpected reference forge route")
     request = Request("https://api.github.com/" + endpoint,

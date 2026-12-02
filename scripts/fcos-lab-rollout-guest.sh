@@ -487,6 +487,23 @@ verify_signature() {
         --deny-self-hosted-runners --hostname github.com > /dev/null 2>&1
 }
 
+bind_hotfix_pins() {
+    local adapter sources signers
+    # Read the same pins as the controller from the admitted Deployment revision.
+    adapter=$(git_object show "$revision:scripts/fcos_lab_rollout_adapter.py") || return 1
+    sources=$(sed -nE 's/^HOTFIX_SOURCE = (.*)$/\1/p' <<< "$adapter") || return 1
+    signers=$(sed -nE 's/^HOTFIX_SCOPE_SIGNER = (.*)$/\1/p' <<< "$adapter") || return 1
+    hotfix_source='' hotfix_scope_signer=''
+    if [[ $sources == None && $signers == None ]]; then
+        return 0
+    fi
+    local quoted_sha="^\"($sha)\"$"
+    [[ $sources =~ $quoted_sha ]] || return 1
+    hotfix_source=${BASH_REMATCH[1]}
+    [[ $signers =~ $quoted_sha ]] || return 1
+    hotfix_scope_signer=${BASH_REMATCH[1]}
+}
+
 decode_backend_evidence() {
     local -a rows names=("$@")
     mapfile -t rows < "$scratch/proof"
@@ -821,11 +838,13 @@ prepare_backend() {
         $(frontend_field "$revision" FRONTEND_DIGEST "$digest") == "$(frontend_field "$previous" FRONTEND_DIGEST "$digest")" &&
         $(frontend_field "$revision" FRONTEND_SOURCE_COMMIT "$sha") == "$(frontend_field "$previous" FRONTEND_SOURCE_COMMIT "$sha")" ]] || return 1
     helper=$(backend_step helper-identity backend_helper_hash) &&
+        backend_step helper-identity bind_hotfix_pins &&
         backend_expiry "$expires" &&
         singleton_roles && snapshot=$(backend_step database-snapshot backend_database) &&
         rollback=$(backend_step compatibility-evidence backend_compatibility "${previous_values[1]}" "$pair") || return 1
     if [[ -n $hotfix_source && $publisher == "$hotfix_source" ]]; then
-        [[ ${previous_values[0]} == abb3bed3db54aa20335e054342ffa5f55b09b1be && $rollback != '{'* ]] || return 1
+        [[ ${previous_values[0]} == abb3bed3db54aa20335e054342ffa5f55b09b1be && $rollback != '{'* &&
+            $request_transport == oci-archive-v1 ]] || return 1
     fi
     if [[ $rollback == '{'* ]]; then
         migration=$(jq -ec '.migration' <<< "$rollback") &&

@@ -828,23 +828,44 @@ class GuestContract(unittest.TestCase):
                       "subject": {"repository": "SecPal/api", "commit": SOURCE}, "gate_state": "CLEAN",
                       "operation": {"name": "TRIVY_REPOSITORY_SCAN", "status": "SUCCEEDED"},
                       "database": {"status": "FRESH", "updated_at": "2026-01-01T00:00:00Z", "next_update": source_end}}
-        command = ('source "$1"; scratch=$2; platform=linux/arm64; '
-                   'verify_signature() { [[ "$4" == api && $(cat "$2") == verified ]]; }; '
+        command = ('source "$1"; scratch=$2; platform=linux/arm64; revision=$8; '
+                   'git_object() { [[ $* == "show $revision:scripts/fcos_lab_rollout_adapter.py" ]] '
+                   '&& cat "$scratch/adapter"; }; '
+                   'verify_signature() { '
+                   '[[ "$4" == api ]] || return 1; '
+                   'case "$(cat "$2"):${5:-}" in '
+                   'verified:) [[ -z "$hotfix_source" ]];; '
+                   'off-main:) [[ "$hotfix_source" == "$3" ]];; '
+                   'off-main-with-scope:) [[ "$hotfix_source" == "$3" ]];; '
+                   'off-main-with-scope:hotfix) [[ "$hotfix_source" == "$3" && "$hotfix_scope_signer" == "$revision" ]];; '
+                   '*) return 1;; esac; }; '
+                   'bind_hotfix_pins && '
                    'verify_archived_backend "$3" "$4" "$5" "$6" "$7"')
-        for case in ("admitted", "wrong-pair", "wrong-index", "unsigned", "published", "late", "unqualified-source"):
+        signer = "e" * 40
+        for case in ("admitted", "wrong-pair", "wrong-index", "unsigned", "published", "late", "unqualified-source",
+                     "hotfix", "missing-scope", "missing-pins", "wrong-signer", "duplicate-pin"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 raw = json.dumps(dict(receipt, published=case == "published")).encode()
                 pair = "sha256:" + hashlib.sha256(raw).hexdigest()
                 bundle = b"refused" if case == "unsigned" else b"verified"
+                pins = "HOTFIX_SOURCE = None\nHOTFIX_SCOPE_SIGNER = None\n"
+                if case in {"hotfix", "missing-scope", "missing-pins", "wrong-signer", "duplicate-pin"}:
+                    bundle = b"off-main" if case == "missing-scope" else b"off-main-with-scope"
+                    if case != "missing-pins":
+                        scope_signer = "d" * 40 if case == "wrong-signer" else signer
+                        pins = f'HOTFIX_SOURCE = "{SOURCE}"\nHOTFIX_SCOPE_SIGNER = "{scope_signer}"\n'
+                        if case == "duplicate-pin":
+                            pins += f'HOTFIX_SOURCE = "{SOURCE}"\n'
+                (Path(tmp) / "adapter").write_text(pins)
                 scan = json.dumps(dict(assessment, gate_state="UNKNOWN" if case == "unqualified-source" else "CLEAN")).encode()
                 (Path(tmp) / "proof").write_bytes(b"".join(base64.b64encode(b) + b"\n" for b in (raw, bundle, scan)))
                 result = subprocess.run(["bash", "-c", command, "test", self.guest, tmp, SOURCE,
                                          DIGEST if case == "wrong-pair" else pair,
                                          DIGEST if case == "wrong-index" else indexes["nginx"], indexes["php-fpm"],
-                                         "2041-01-01T00:00:00Z" if case == "late" else expiry],
+                                         "2041-01-01T00:00:00Z" if case == "late" else expiry, signer],
                                         capture_output=True, check=False)
-                self.assertEqual(result.returncode == 0, case == "admitted", result.stderr)
-                if case == "admitted":
+                self.assertEqual(result.returncode == 0, case in {"admitted", "hotfix"}, result.stderr)
+                if case in {"admitted", "hotfix"}:
                     self.assertEqual((Path(tmp) / "nginx.child").read_text().strip(), "sha256:" + "4" * 64)
                     self.assertEqual((Path(tmp) / "fpm.child").read_text().strip(), "sha256:" + "6" * 64)
 
@@ -902,6 +923,7 @@ class GuestContract(unittest.TestCase):
             child=$(pin 1)
             frontend_field() { printf 'unchanged\n'; }
             backend_helper_hash() { printf 'helper\n'; }
+            git_object() { printf '%s\n' 'HOTFIX_SOURCE = None' 'HOTFIX_SCOPE_SIGNER = None'; }
             backend_expiry() { return 0; }
             singleton_roles() { return 0; }
             backend_database() { printf '%064d\n' 1; }
