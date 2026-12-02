@@ -12,9 +12,9 @@ jobs:
   scope:
     if: >-
       github.repository == 'SecPal/api' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/security/deployment-93-openssl' && github.ref_protected &&
+      github.ref == 'refs/heads/security/deployment-93-openssl-composer' && github.ref_protected &&
       github.workflow_ref ==
-      'SecPal/api/.github/workflows/publish-container.yml@refs/heads/security/deployment-93-openssl'
+      'SecPal/api/.github/workflows/publish-container.yml@refs/heads/security/deployment-93-openssl-composer'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -29,16 +29,19 @@ jobs:
         run: |
           set -euo pipefail
           baseline=abb3bed3db54aa20335e054342ffa5f55b09b1be
-          branch=security/deployment-93-openssl
+          branch=security/deployment-93-openssl-composer
           [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
-          gh api repos/SecPal/api/branches/security%2Fdeployment-93-openssl |
+          gh api repos/SecPal/api/branches/security%2Fdeployment-93-openssl-composer |
             jq -e --arg branch "$branch" --arg commit "$GITHUB_SHA" --arg baseline "$baseline" '
               .name == $branch and .protected == true and .commit.sha == $commit
               and .commit.commit.verification.verified == true
               and ([.commit.parents[]?.sha] == [$baseline])'
+          lock_sha256=45b27349a5ff3020fac15674ae37d88fce95cc84cd6f314efe7c9a91990126ab
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/SecPal/api/contents/composer.lock?ref=$GITHUB_SHA" |
+            sha256sum --check --status <(printf '%s  -\n' "$lock_sha256")
           gh api "repos/SecPal/api/compare/$baseline...$GITHUB_SHA" |
             jq -e --arg baseline "$baseline" '
-              ["docker/nginx/Containerfile","docker/php-fpm/Containerfile","docker/sqlite/build.sh"] as $packages
+              ["composer.lock","docker/nginx/Containerfile","docker/php-fpm/Containerfile","docker/sqlite/build.sh"] as $packages
               | ($packages + [
                   ".github/scripts/native-ci.py",
                   ".github/workflows/container-image.yml",

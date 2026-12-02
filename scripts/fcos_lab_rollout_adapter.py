@@ -45,12 +45,15 @@ DIGEST = r"sha256:[0-9a-f]{64}"
 IMAGE = "ghcr.io/secpal/frontend"
 API_IMAGE = "ghcr.io/secpal/api"
 API_ARCHIVE = "oci-archive-v1"
-HOTFIX_BRANCH = "security/deployment-93-openssl"
+HOTFIX_BRANCH = "security/deployment-93-openssl-composer"
 HOTFIX_BASELINE = "abb3bed3db54aa20335e054342ffa5f55b09b1be"
 HOTFIX_SOURCE = None
 HOTFIX_SCOPE_SIGNER = None
 HOTFIX_SCOPE_WORKFLOW = "SecPal/deployment/.github/workflows/attest-api93-hotfix-scope.yml"
+# Git blob identity of the exact SHA-256-checked lockfile admitted by the independent signer.
+HOTFIX_LOCK_BLOB = "548c1993cb96e1078c16b9713c13729751d50e9a"
 HOTFIX_PACKAGING = {
+    "composer.lock",
     "docker/nginx/Containerfile",
     "docker/php-fpm/Containerfile",
     "docker/sqlite/build.sh",
@@ -374,6 +377,8 @@ def hotfix_head(gh):
             or len(files) != len(names) or not HOTFIX_PACKAGING <= names <= HOTFIX_SCOPE
             or any(item["status"] != "modified" or "previous_filename" in item for item in files)):
         raise ValueError("API hotfix changed files outside its independently admitted scope")
+    if next(item.get("sha") for item in files if item["filename"] == "composer.lock") != HOTFIX_LOCK_BLOB:
+        raise ValueError("API hotfix lockfile differs from the independently approved dependency set")
     return source
 
 
