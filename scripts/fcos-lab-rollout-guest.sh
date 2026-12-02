@@ -33,6 +33,7 @@ roles=(api php-fpm frontend worker-general worker-hash-chain scheduler postgres 
 backend_roles=(api php-fpm worker-general worker-hash-chain scheduler)
 api_image=ghcr.io/secpal/api
 hotfix_source=''
+hotfix_scope_signer=''
 request_transport=registry
 archive_max=150000000
 
@@ -462,9 +463,17 @@ verify_archived_frontend() {
 }
 
 verify_signature() {
-    local subject=$1 bundle=$2 publisher=$3 product=$4 version expected_hash source_ref=refs/heads/main
+    local subject=$1 bundle=$2 publisher=$3 product=$4 scope=${5:-}
+    local version expected_hash source_ref=refs/heads/main signer_digest=$publisher
+    local signer_workflow=SecPal/$product/.github/workflows/publish-container.yml
     if [[ $product == api && -n $hotfix_source && $publisher == "$hotfix_source" ]]; then
         source_ref=refs/heads/security/deployment-93-openssl
+    fi
+    if [[ -n $scope ]]; then
+        [[ $scope == hotfix && $source_ref == refs/heads/security/deployment-93-openssl &&
+            $hotfix_scope_signer =~ ^$sha$ ]] || return 1
+        signer_workflow=SecPal/deployment/.github/workflows/attest-api93-hotfix-scope.yml
+        signer_digest=$hotfix_scope_signer
     fi
     expected_hash=$(awk -v platform="$platform" '$1 == platform { print $2 }' "$peer/gh-binary-sha256.txt") || return 1
     [[ $expected_hash =~ ^$hash$ && $(sha256sum < "$peer/gh") == "$expected_hash  -" ]] || return 1
@@ -473,8 +482,8 @@ verify_signature() {
     env -i PATH=/usr/bin:/bin HOME="$scratch" GH_CONFIG_DIR="$scratch" GH_PROMPT_DISABLED=1 \
         GH_NO_UPDATE_NOTIFIER=1 GH_NO_EXTENSION_UPDATE_NOTIFIER=1 GH_TELEMETRY=false timeout 120 \
         "$peer/gh" attestation verify "$subject" --bundle "$bundle" \
-        --repo "SecPal/$product" --signer-workflow "SecPal/$product/.github/workflows/publish-container.yml" \
-        --source-ref "$source_ref" --source-digest "$publisher" --signer-digest "$publisher" \
+        --repo "SecPal/$product" --signer-workflow "$signer_workflow" \
+        --source-ref "$source_ref" --source-digest "$publisher" --signer-digest "$signer_digest" \
         --deny-self-hosted-runners --hostname github.com > /dev/null 2>&1
 }
 
@@ -533,6 +542,9 @@ verify_archived_backend() {
         [[ $(sha256sum < "$scratch/receipt") == "${pair#sha256:}  -" ]] &&
         verify_signature "$scratch/receipt" "$scratch/bundle.jsonl" "$publisher" api &&
         verify_signature "$scratch/source-security.json" "$scratch/bundle.jsonl" "$publisher" api || return 1
+    if [[ -n $hotfix_source && $publisher == "$hotfix_source" ]]; then
+        verify_signature "$scratch/receipt" "$scratch/bundle.jsonl" "$publisher" api hotfix || return 1
+    fi
     jq -e --arg source "$publisher" '
         .schema_version == "1.0.0" and .published == false and .qualification == "SUCCEEDED"
         and .source.repository == "https://github.com/SecPal/api"

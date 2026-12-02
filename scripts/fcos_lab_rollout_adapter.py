@@ -48,6 +48,8 @@ API_ARCHIVE = "oci-archive-v1"
 HOTFIX_BRANCH = "security/deployment-93-openssl"
 HOTFIX_BASELINE = "abb3bed3db54aa20335e054342ffa5f55b09b1be"
 HOTFIX_SOURCE = None
+HOTFIX_SCOPE_SIGNER = None
+HOTFIX_SCOPE_WORKFLOW = "SecPal/deployment/.github/workflows/attest-api93-hotfix-scope.yml"
 HOTFIX_PACKAGING = {
     "docker/nginx/Containerfile",
     "docker/php-fpm/Containerfile",
@@ -374,13 +376,18 @@ def hotfix_head(gh):
     return source
 
 
-def verify_attestation(gh, subject, bundle, source, environment, product, *, report=False):
+def verify_attestation(gh, subject, bundle, source, environment, product, *, report=False, scope=False):
     output = ["--format", "json"] if report else []
+    branch = publisher_branch(product, source)
+    signer, workflow = source, f"SecPal/{product}/.github/workflows/publish-container.yml"
+    if scope:
+        if branch != HOTFIX_BRANCH or re.fullmatch(r"[a-f0-9]{40}", HOTFIX_SCOPE_SIGNER or "") is None:
+            raise ValueError("the independent scope signer is not pinned for this API source")
+        signer, workflow = HOTFIX_SCOPE_SIGNER, HOTFIX_SCOPE_WORKFLOW
     result = subprocess.run(
         [gh, "attestation", "verify", subject, "--bundle", bundle, "--repo", f"SecPal/{product}",
-         "--signer-workflow", f"SecPal/{product}/.github/workflows/publish-container.yml",
-         "--source-ref", f"refs/heads/{publisher_branch(product, source)}", "--source-digest", source,
-         "--signer-digest", source, "--deny-self-hosted-runners", "--hostname", "github.com", *output],
+         "--signer-workflow", workflow, "--source-ref", f"refs/heads/{branch}", "--source-digest", source,
+         "--signer-digest", signer, "--deny-self-hosted-runners", "--hostname", "github.com", *output],
         env=environment, check=True, timeout=120, stdout=subprocess.PIPE if report else subprocess.DEVNULL,
     )
     if report:
@@ -475,6 +482,10 @@ def verify_api_candidate(directory, source, gh, environment, *, current=True, se
         return found.pop()
 
     invocation = publisher_invocation(report)
+    if publisher_branch("api", source) == HOTFIX_BRANCH:
+        scope_report = verify_attestation(gh, receipt, bundle, source, environment, "api", report=True, scope=True)
+        if publisher_invocation(scope_report) != invocation:
+            raise ValueError("the independent API scope belongs to another publisher invocation")
     signed = re.fullmatch(rf"https://github.com/SecPal/api/actions/runs/{run}/attempts/([1-9][0-9]*)", invocation)
     if signed is None or int(signed[1]) < int(attempt):
         raise ValueError("API candidate evidence belongs to another publisher attempt")
@@ -891,6 +902,15 @@ def qualified_backend_source(source, gh, *, current=True):
             raise ValueError("archived API producer is outside the selected protected source")
         qualification = root / "qualification"
         download_publisher_artifact(gh, "api", run_id, source, f"api-candidate-{run_id}-{attempt}", qualification, 8 * 1024**2)
+        if branch == HOTFIX_BRANCH:
+            scope = root / "scope"
+            download_publisher_artifact(gh, "api", run_id, source, f"api-hotfix-scope-{run_id}-{attempt}", scope, 1024**2)
+            receipt_bundle = qualification / "bundle.jsonl"
+            independent_bundle = scope / "scope.bundle.jsonl"
+            if not independent_bundle.is_file() or independent_bundle.is_symlink():
+                raise ValueError("missing independent API scope bundle")
+            receipt_bundle.write_bytes(receipt_bundle.read_bytes().rstrip(b"\n") + b"\n"
+                                       + independent_bundle.read_bytes().strip() + b"\n")
         children, _ = verify_api_candidate(
             qualification, source, gh, verification_env, current=current, selected=(run_id, attempt),
         )

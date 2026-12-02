@@ -45,6 +45,17 @@ class AdapterContract(unittest.TestCase):
                     self.assertEqual(args[args.index(flag) + 1], SOURCE)
                 self.assertIn("--deny-self-hosted-runners", args)
 
+            with self.assertRaisesRegex(ValueError, "independent scope signer"):
+                verify_attestation("gh", "proof", "bundle", SOURCE, {}, "api", scope=True)
+            with (patch("fcos_lab_rollout_adapter.HOTFIX_SCOPE_SIGNER", "b" * 40),
+                  patch("fcos_lab_rollout_adapter.subprocess.run") as run):
+                verify_attestation("gh", "proof", "bundle", SOURCE, {}, "api", scope=True)
+                args = run.call_args.args[0]
+                self.assertEqual(args[args.index("--signer-digest") + 1], "b" * 40)
+                self.assertEqual(args[args.index("--source-digest") + 1], SOURCE)
+                self.assertEqual(args[args.index("--signer-workflow") + 1],
+                                 "SecPal/deployment/.github/workflows/attest-api93-hotfix-scope.yml")
+
     def test_protected_hotfix_scope_is_rechecked_outside_the_publisher(self):
         from fcos_lab_rollout_adapter import HOTFIX_BASELINE, HOTFIX_BRANCH, hotfix_head
 
