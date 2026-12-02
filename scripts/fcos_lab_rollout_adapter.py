@@ -363,6 +363,7 @@ def hotfix_head(gh):
     source = commit["sha"]
     if (branch["name"] != HOTFIX_BRANCH or branch["protected"] is not True
             or commit["commit"]["verification"]["verified"] is not True
+            or [parent["sha"] for parent in commit["parents"]] != [HOTFIX_BASELINE]
             or re.fullmatch(r"[a-f0-9]{40}", source) is None or source != HOTFIX_SOURCE):
         raise ValueError("invalid protected API hotfix head")
     comparison = github_json(gh, f"repos/SecPal/api/compare/{HOTFIX_BASELINE}...{source}")

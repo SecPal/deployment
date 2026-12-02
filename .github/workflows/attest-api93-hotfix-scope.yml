@@ -32,9 +32,10 @@ jobs:
           branch=security/deployment-93-openssl
           [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
           gh api repos/SecPal/api/branches/security%2Fdeployment-93-openssl |
-            jq -e --arg branch "$branch" --arg commit "$GITHUB_SHA" '
+            jq -e --arg branch "$branch" --arg commit "$GITHUB_SHA" --arg baseline "$baseline" '
               .name == $branch and .protected == true and .commit.sha == $commit
-              and .commit.commit.verification.verified == true'
+              and .commit.commit.verification.verified == true
+              and ([.commit.parents[]?.sha] == [$baseline])'
           gh api "repos/SecPal/api/compare/$baseline...$GITHUB_SHA" |
             jq -e --arg baseline "$baseline" '
               ["docker/nginx/Containerfile","docker/php-fpm/Containerfile","docker/sqlite/build.sh"] as $packages
