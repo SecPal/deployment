@@ -1,15 +1,12 @@
 {
-  "schema_version": 1,
-  "previous_pair": "sha256:b71e01932eb4c41c23ee797c2d4af018d395a51637776a6ebbc91cf3a1bd65c0",
-  "candidate_pair": "sha256:33806dc63a4285dc2f6c107d24e966c02a54e6491a7ea248908eddd13fd1257c",
-  "schema": "3bd93c5d75f3d401354cfab7195392eb97b4b3141b1645d41fba77ad64836acd",
-  "ledger": "ae7f74127f0918ac00fa040edb45b3a4b0bcb35df15e370dec0b4107b2d5edd0",
+  "candidate_pair": "sha256:09809c56801eef1ce9cd36dc2fc142d5604b43564dbf109e50878b397ff638ad",
   "forward": {
-    "linux/amd64": "sha256:d069d97cbeeeae102f1dddf90b46c1af28cf33b45d4dd576f0688c60877378c3",
-    "linux/arm64": "sha256:138779b0355ec40d9ec3bea352e5c32ce96d8ed83bda780a9f69664156720990"
+    "linux/amd64": "sha256:38ebd9e49796027b3a5d78310882a36864aa99107a4f309a2a8e2bb31b2e48a2",
+    "linux/arm64": "sha256:cbcb53eefccc80f1081cd7a2fd1ffe6052409addcaf3a83daee461a9a05660e7"
   },
-  "rollback": {
-    "linux/amd64": "sha256:a20fe71304d3cc44516e6ef1ea5046783769df21bc2c192538af0d4da2b044f9",
-    "linux/arm64": "sha256:01c161db44efd98d4157450451835e92864492fff8efe7beda4208598765b0f0"
-  }
+  "ledger": "650271e203e03a473618dbe7f7bcb1e9e9a26e4627ce4a27cef2c7f932e87e93",
+  "previous_pair": "sha256:fec1bf683cc4cb545d0b7e1af7038b0b5f317499388b22f828c9b5735c3e4c1e",
+  "rollback": null,
+  "schema": "62126b55ff35c255997e59c4a4356f360b8990a36a3b085a597141bfdd3aa889",
+  "schema_version": 1
 }
