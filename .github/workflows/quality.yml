@@ -73,7 +73,7 @@ jobs:
 
       - name: Scan exact source with organization policy
         id: scan
-        uses: SecPal/.github/.github/actions/trivy-repository-scan@56f7ee88608c46e51da8641328d34cadcf299408 # v1.1.2
+        uses: SecPal/.github/.github/actions/trivy-repository-scan@663706d3fdabc879654057eb52f9fa74460f1267 # v1.1.3
 
       - name: Require clean source security
         env:
