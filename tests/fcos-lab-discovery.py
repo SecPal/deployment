@@ -201,7 +201,7 @@ class DiscoveryContract(unittest.TestCase):
             qualified_candidate("frontend", gh)
         verify.assert_not_called()
 
-    def test_api_uses_only_the_verified_executable_and_exact_current_main(self):
+    def test_api_binds_each_candidate_to_the_exact_protected_ref(self):
         gh = Path("/trusted/gh")
         commit = "a" * 40
         branch = {"name": "main", "protected": True, "commit": {"sha": commit}}
@@ -234,6 +234,22 @@ class DiscoveryContract(unittest.TestCase):
                 ValueError, "main changed"
             ):
                 qualified_candidate("api", gh)
+
+            baseline = "b" * 40
+            with (patch("fcos_lab_discovery.verified_gh"),
+                  patch("fcos_lab_discovery.HOTFIX_BASELINE", baseline),
+                  patch("fcos_lab_discovery.HOTFIX_SOURCE", commit),
+                  patch("fcos_lab_discovery.protected_source") as main,
+                  patch("fcos_lab_discovery.hotfix_head", return_value=commit) as hotfix,
+                  patch("fcos_lab_discovery.qualified_backend_source", return_value=nullcontext(result)) as verify):
+                actual = qualified_candidate("api", gh, current=False, installed_source=baseline)
+                self.assertEqual(actual["source_commit"], commit)
+                verify.assert_called_once_with(commit, gh, current=False)
+                self.assertEqual(hotfix.call_count, 2)
+                main.assert_not_called()
+                hotfix.side_effect = [commit, "e" * 40]
+                with self.assertRaisesRegex(ValueError, "hotfix changed"):
+                    qualified_candidate("api", gh, installed_source=baseline)
 
     def test_incomplete_or_malformed_read_does_not_publish_a_report(self):
         for reply in ('{"workflow_runs":[]}', "invalid response"):

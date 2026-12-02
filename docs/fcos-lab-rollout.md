@@ -464,7 +464,10 @@ The candidate still needs independent source-security acceptance. An API
 proposal also needs the existing native compatibility record for the exact
 predecessor and candidate pair. Keep the candidate record in
 `backend-compatibility-candidate.json` beside the current record. Missing
-evidence leaves that component deferred.
+evidence leaves that component deferred. If the protected controller pins the
+independently attested API #93 backport and the enrolled API predecessor is
+still live, discovery verifies that exact protected hotfix ref. The existing
+proposal and target admission checks still apply.
 
 Before its first guest preparation, the controller retains the qualified
 publisher files and both native OCI layouts, including their SPDX inventories
