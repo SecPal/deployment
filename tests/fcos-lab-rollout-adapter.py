@@ -593,6 +593,7 @@ class AdapterContract(unittest.TestCase):
         name = f"FCOS rollout receipt {NEW.fingerprint}"
         stored = None
         selected = False
+        tenant = "SecPal development tenant"
 
         def request(site, path, status, *, method="GET", data=None):
             nonlocal selected, stored
@@ -603,7 +604,7 @@ class AdapterContract(unittest.TestCase):
                     self.assertEqual(data, {"membership_id": witness})
                     selected = True
                 return json.dumps({"memberships": [{"membership_id": witness, "status": "active",
-                                                     "selected": selected}]})
+                                                     "selected": selected, "tenant_name": tenant}]})
             if path == "/sanctum/csrf-cookie":
                 self.assertEqual((method, status), ("GET", 204))
                 return ""
@@ -627,6 +628,9 @@ class AdapterContract(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "enrolled synthetic membership"):
             release_witness(request, "https://api.example.test", receipt, NEW.fingerprint)
+        tenant = "Different synthetic tenant"
+        with self.assertRaisesRegex(ValueError, "enrolled synthetic membership"):
+            release_witness(request, "https://api.example.test", witness, NEW.fingerprint)
 
     def test_prepare_only_sends_bounded_publisher_evidence(self):
         proof = ({"linux/amd64": DIGEST}, b"index", b"bundle")

@@ -6,6 +6,7 @@
 # The existing attended enrollment, scoped to the authorized fresh Lab cohort.
 set -Eeuo pipefail
 umask 077
+procedure=$(readlink -f -- "${BASH_SOURCE[0]}")
 cd /
 [[ $EUID == 0 && $# == 4 ]] || exit 64
 target=$1 stage=$2 revision=$3 operation=$4
@@ -33,7 +34,7 @@ flock -n 9
 scratch=$stage
 refresh
 [[ $(git_object rev-parse "$branch") == "$revision" ]]
-cmp -s "${BASH_SOURCE[0]}" <(git_object show "$revision:scripts/fcos-lab-adopt-fresh-baseline.sh")
+cmp -s "$procedure" <(git_object show "$revision:scripts/fcos-lab-adopt-fresh-baseline.sh")
 api_source=eedacc0fc66a4bd59ded0fc8b71b8e9490c2c946
 pair=sha256:ea2c5becb61b6381d113a45abe92c7ff5309b92ca930811d1161c70c67c9e73a
 front_source=f120d994fd2546486f9bee16557f752c2c841b0b

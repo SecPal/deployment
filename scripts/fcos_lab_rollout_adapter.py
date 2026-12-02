@@ -1188,7 +1188,8 @@ class NoRedirect(HTTPRedirectHandler):
 def release_witness(request, api, membership, fingerprint):
     context = "/v1/auth/membership-context"
     available = json.loads(request(api, context, 200))["memberships"]
-    if len(available) != 1 or available[0]["membership_id"] != membership or available[0]["status"] != "active":
+    if (len(available) != 1 or available[0]["membership_id"] != membership or available[0]["status"] != "active"
+            or available[0]["tenant_name"] != "SecPal development tenant"):
         raise ValueError("unexpected enrolled synthetic membership")
     if available[0]["selected"] is not True:
         request(api, "/sanctum/csrf-cookie", 204)
