@@ -123,6 +123,25 @@ class ProposalContract(unittest.TestCase):
                                       token=None, gh=Path("/trusted/gh"))
         merge.assert_not_called()
 
+    def test_hotfix_is_rechecked_before_writing_and_before_auto_merge(self):
+        from fcos_lab_proposal import publish_archive
+        from fcos_lab_rollout_adapter import API_ARCHIVE
+
+        gh = Path("/trusted/gh")
+        selected = Backend(NEW.source, OLD.index, NEW.index, "sha256:" + "5" * 64,
+                           "2026-11-25T12:00:00Z", "6" * 64, API_ARCHIVE)
+        with (patch("fcos_lab_proposal.github_json", return_value={"object": {"sha": BASE}}),
+              patch("fcos_lab_discovery.HOTFIX_SOURCE", selected.source),
+              patch("fcos_lab_discovery.hotfix_head", return_value=selected.source) as hotfix,
+              patch("fcos_lab_discovery.github_json") as product_main,
+              patch("fcos_lab_proposal.get", return_value=[]),
+              patch("fcos_lab_proposal.open_proposal", return_value=("opened", 42, "a" * 40)),
+              patch("fcos_lab_proposal.subprocess.run") as merge):
+            self.assertEqual(publish_archive("api", BASE, selected, {FILE: "qualified"}, gh), "opened")
+        self.assertEqual([call.args for call in hotfix.call_args_list], [(gh,), (gh,)])
+        product_main.assert_not_called()
+        self.assertEqual(merge.call_args.args[0][-2:], ["--match-head-commit", "a" * 40])
+
     def test_existing_exact_proposal_resumes_without_writing_another_branch(self):
         from fcos_lab_proposal import BRANCH, proposed_files_digest, publish_archive
         gh = Path("/trusted/gh")

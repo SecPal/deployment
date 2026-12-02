@@ -16,7 +16,9 @@ import tempfile
 
 from zipfile import BadZipFile
 
-from fcos_lab_rollout_adapter import Backend, DIGEST, QualificationUnavailable, RUNTIME_SOURCE, completed_frontend_runs
+from fcos_lab_rollout_adapter import (
+    Backend, DIGEST, HOTFIX_BASELINE, HOTFIX_SOURCE, QualificationUnavailable, RUNTIME_SOURCE, completed_frontend_runs, hotfix_head,
+)
 from fcos_lab_rollout_adapter import github_json, qualified_backend_source, qualified_frontend_source, verified_gh
 from integration_runtime_contract import LAB_FRONTEND_SOURCE_COMMIT
 
@@ -138,7 +140,9 @@ def discover():
     return result
 
 
-def protected_source(product, gh):
+def protected_source(product, gh, *, expected=None):
+    if product == "api" and expected is not None and expected == HOTFIX_SOURCE:
+        return hotfix_head(gh)
     branch = github_json(gh, f"repos/SecPal/{product}/branches/main")
     source = branch["commit"]["sha"]
     if branch["name"] != "main" or branch["protected"] is not True or re.fullmatch(r"[0-9a-f]{40}", source) is None:
@@ -147,14 +151,15 @@ def protected_source(product, gh):
 
 
 def qualified_candidate(product, gh, *, current=True, installed_source=None):
-    """Report the exact protected-main candidate without conferring deployment authority."""
+    """Report the protected product source or the enrolled exact API backport."""
     if product not in {"frontend", "api"}:
         raise ValueError("unknown product")
     with tempfile.TemporaryDirectory(prefix="fcos-lab-discovery-") as directory:
         environment = {"PATH": "/usr/bin:/bin", "HOME": directory, "GH_CONFIG_DIR": directory,
                        "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_TELEMETRY": "false"}
         verified_gh(gh, environment)
-    source = protected_source(product, gh)
+    hotfix = HOTFIX_SOURCE if product == "api" and installed_source == HOTFIX_BASELINE else None
+    source = protected_source(product, gh, expected=hotfix)
     if source == installed_source:
         return None
     verify = qualified_frontend_source if product == "frontend" else qualified_backend_source
@@ -183,7 +188,9 @@ def qualified_candidate(product, gh, *, current=True, installed_source=None):
                 "source_security_expires": deadline.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             })
     # Recheck after verification so superseded inputs cannot be advertised as current.
-    if protected_source(product, gh) != source:
+    if protected_source(product, gh, expected=hotfix) != source:
+        if hotfix is not None:
+            raise QualificationUnavailable("protected API hotfix changed during discovery")
         raise QualificationUnavailable("upstream main changed during discovery")
     return detail
 

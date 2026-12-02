@@ -529,8 +529,8 @@ def publish_archive(product, base, selected, files, gh):
     endpoint = f"repos/{REPO}"
     if github_json(gh, f"{endpoint}/git/ref/heads/main")["object"]["sha"] != base:
         return "deployment base changed"
-    if protected_source(product, gh) != selected.source:
-        return "protected product main changed during qualification"
+    if protected_source(product, gh, expected=selected.source) != selected.source:
+        return "protected product source changed during qualification"
     proposals = get(f"{endpoint}/pulls?state=open&base=main&per_page=100", paginate=True, gh=gh)
     resume = None
     for pr in proposals:
@@ -554,9 +554,9 @@ def publish_archive(product, base, selected, files, gh):
                 "The existing controller rechecks the protected candidate and evaluates this evidence before activation.")
         message, number, tip = open_proposal(branch, base, lane, selected.source, files, body, token=None, draft=False, gh=gh)
     if tip is not None:
-        if protected_source(product, gh) != selected.source:
+        if protected_source(product, gh, expected=selected.source) != selected.source:
             write("PATCH", f"{endpoint}/pulls/{number}", {"state": "closed"}, token=None, gh=gh)
-            return f"proposal #{number} closed because protected product main advanced"
+            return f"proposal #{number} closed because the protected product source advanced"
         subprocess.run([gh, "pr", "merge", str(number), "--repo", REPO, "--auto", "--squash",
                         "--match-head-commit", tip], check=True, timeout=60,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
