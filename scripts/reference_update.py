@@ -18,7 +18,6 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import quote
-from urllib.request import ProxyHandler, Request, build_opener
 from zipfile import BadZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fcos_lab_rollout_adapter as publisher
 from fcos_lab_rollout import RolloutError, fetch_release, git, source_release
 from reference_runtime import (
-    NATIVE, STATE, UNITS, Container, NoRedirect, apply, as_user, exposure, migration_login_disabled,
+    NATIVE, STATE, UNITS, Container, apply, as_user, exposure, migration_login_disabled,
     observe, postgres_facts, protected, public_accept, run, run_migration,
 )
 
@@ -59,7 +58,15 @@ def pin(value):
     return Pin(value.source, value.index if isinstance(value, publisher.Frontend) else value.pair)
 
 
-def forge(_gh, endpoint):
+class ForgeError(ValueError):
+    """An authenticated GitHub read failed with a bounded diagnostic."""
+
+
+def failure_kind(error):
+    return str(error) if isinstance(error, ForgeError) else type(error).__name__
+
+
+def forge(gh, endpoint):
     hotfix_endpoint = "repos/SecPal/api/branches/" + quote(publisher.HOTFIX_BRANCH, safe="")
     allowed_hotfix = endpoint == hotfix_endpoint or (
         publisher.HOTFIX_SOURCE is not None and endpoint == publisher.api_publisher_runs(publisher.HOTFIX_SOURCE)
@@ -67,13 +74,31 @@ def forge(_gh, endpoint):
     if not allowed_hotfix and not re.fullmatch(
             r"repos/SecPal/(deployment|frontend|api)/[a-zA-Z0-9._/?&=-]+", endpoint):
         raise ValueError("unexpected reference forge route")
-    request = Request("https://api.github.com/" + endpoint,
-                      headers={"Accept": "application/vnd.github+json", "User-Agent": "SecPal-reference-update"})
-    with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=25) as response:
-        data = response.read(2 * 1024 * 1024 + 1)
-    if len(data) > 2 * 1024 * 1024:
-        raise ValueError("unexpected reference forge response size")
-    return json.loads(data)
+    reader = as_user("artifact", [gh, "api", "--hostname", "github.com", "--method", "GET", "--include", endpoint])
+    body_limit = 2 * 1024 * 1024
+    output_limit = body_limit + 16 * 1024
+    with tempfile.TemporaryFile() as output:
+        try:
+            run(["/usr/bin/prlimit", f"--fsize={output_limit}:{output_limit}", "--", *reader],
+                timeout=25, output=output)
+        except subprocess.CalledProcessError:
+            output.seek(0)
+            headers = output.read(16 * 1024).split(b"\r\n\r\n", 1)[0].lower().splitlines()
+            status = re.match(rb"http/[0-9.]+ ([1-5][0-9]{2})(?: |$)", headers[0]) if headers else None
+            if status:
+                code = status[1].decode()
+                if code == "429" or (code == "403" and (b"x-ratelimit-remaining: 0" in headers
+                                                        or any(h.startswith(b"retry-after:") for h in headers))):
+                    raise ForgeError("github_rate_limit") from None
+                if code != "200":
+                    raise ForgeError("github_http_" + code) from None
+            raise ForgeError("github_authenticated_read_failed") from None
+        output.seek(0)
+        headers, separator, body = output.read(output_limit + 1).partition(b"\r\n\r\n")
+    if (not separator or not re.match(rb"HTTP/[0-9.]+ 200(?: |\r\n)", headers)
+            or len(headers) > 16 * 1024 or len(body) > body_limit):
+        raise ForgeError("github_response_invalid")
+    return json.loads(body)
 
 
 def protected_head(product, source=None):
@@ -327,6 +352,7 @@ def main():
                 print("reference-update: existing reference transaction holds the lock", flush=True)
                 return 0
             repo, latest = fetch_release(STATE)
+            publisher.verified_gh(GH, {"PATH": "/usr/bin:/bin", "GH_PROMPT_DISABLED": "1"})
             if protected_head("deployment") != latest.revision:
                 raise ValueError("protected deployment source differs from the fetched source")
             publisher.admit_dispatch(repo, latest, describe)
@@ -336,12 +362,12 @@ def main():
                 try:
                     lane(repo, latest, product, config["baseline"], config["exposure"], progress)
                 except ERRORS as error:
-                    print(f"reference-update.{progress[0]}: {product}: {type(error).__name__}: "
+                    print(f"reference-update.{progress[0]}: {product}: {failure_kind(error)}: "
                           "reference admission or operation failed", file=sys.stderr, flush=True)
                     result = 1
             return result
     except ERRORS as error:
-        print(f"reference-update.source: {type(error).__name__}: reference dispatch failed", file=sys.stderr, flush=True)
+        print(f"reference-update.source: {failure_kind(error)}: reference dispatch failed", file=sys.stderr, flush=True)
         return 1
 
 

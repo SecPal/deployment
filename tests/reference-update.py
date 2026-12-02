@@ -4,9 +4,9 @@
 
 """Contract for the bounded public reference transaction."""
 import hashlib
-from io import BytesIO
 import json
 from pathlib import Path
+from subprocess import CalledProcessError
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -20,18 +20,47 @@ from reference_runtime import Container, apply, lanepaths, render_api_release, r
 
 
 class ReferenceContract(unittest.TestCase):
+    def test_reference_forge_uses_existing_artifact_identity_for_one_authenticated_get(self):
+        endpoint = "repos/SecPal/deployment/branches/main"
+        reply = b'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"protected":true}'
+
+        def read(arguments, *, timeout, output):
+            self.assertEqual(arguments[-1], endpoint)
+            self.assertLessEqual(timeout, 30)
+            output.write(reply)
+
+        with (patch("reference_update.run", side_effect=read) as run,
+              patch("reference_update.as_user", side_effect=lambda account, args: [account, *args]) as account):
+            self.assertEqual(forge("gh", endpoint), {"protected": True})
+            self.assertEqual(account.call_args.args[0], "artifact")
+            self.assertEqual(account.call_args.args[1],
+                             ["gh", "api", "--hostname", "github.com", "--method", "GET", "--include", endpoint])
+            run.assert_called_once()
+
+    def test_reference_forge_reports_rate_limit_without_revealing_the_response(self):
+        def limited(arguments, *, timeout, output):
+            output.write(b"HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\n\r\nprivate payload")
+            raise CalledProcessError(1, arguments)
+
+        with (patch("reference_update.run", side_effect=limited),
+              patch("reference_update.as_user", return_value=["codex"]),
+              self.assertRaisesRegex(ValueError, "^github_rate_limit$")):
+            forge("gh", "repos/SecPal/deployment/branches/main")
+
     def test_reference_forge_allows_only_the_pinned_encoded_hotfix_run_query(self):
         source = "b" * 40
         endpoint = (
             "repos/SecPal/api/actions/workflows/publish-container.yml/runs"
             f"?branch=security%2Fdeployment-93-openssl-composer-native&head_sha={source}&event=push&status=success&per_page=2"
         )
+        def read(arguments, *, timeout, output):
+            self.assertEqual(arguments[-1], endpoint)
+            output.write(b'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"workflow_runs":[]}')
+
         with (patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", source),
-              patch("reference_update.build_opener") as opener):
-            opener.return_value.open.return_value = BytesIO(b'{"workflow_runs":[]}')
+              patch("reference_update.as_user", side_effect=lambda account, args: [account, *args]),
+              patch("reference_update.run", side_effect=read)):
             self.assertEqual(forge("gh", endpoint), {"workflow_runs": []})
-            request = opener.return_value.open.call_args.args[0]
-            self.assertEqual(request.full_url, "https://api.github.com/" + endpoint)
             for invalid in (
                 endpoint.replace(source, "c" * 40),
                 endpoint.replace("security%2Fdeployment-93-openssl-composer-native", "security%2Fother"),
