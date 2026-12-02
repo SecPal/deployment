@@ -85,21 +85,30 @@ for role in nginx fpm; do
 done
 fresh_phase predecessor
 previous=$(cat "$store/accepted.json")
+expected_ledger=add031b713105ebedd9ec674ca9d06e1416a12e73b8d3daefbadb36496ac5177
 if [[ $(jq -er .fingerprint <<< "$previous") == "$wanted" ]]; then
     enrolled=$(jq -er .revision <<< "$previous")
     admitted "$enrolled" "$wanted"
     jq -e --arg pair "$pair" --argjson images "$images" \
         '.backend.pair==$pair and .backend.nginx==$images.nginx and .backend.fpm==$images.fpm' <<< "$previous" >/dev/null
     check_installed && matches "$previous" && migrations_idle || exit 1
+    new_cluster=$(sql 'SELECT system_identifier FROM pg_control_system()')
+    schema=$(backend_schema --no-owner --no-privileges)
+    ledger=$(backend_ledger_hash)
+    [[ $new_cluster =~ ^[0-9]+$ && $new_cluster == "$(cat "$store/cluster-id")" && $schema =~ ^$hash$ &&
+       $ledger == "$expected_ledger" ]]
     if [[ $operation == stage ]]; then
         jq -cn --arg host "$target" --arg fingerprint "$wanted" --argjson images "$images" '$ARGS.named'
         exit
     fi
+    witness=$(jq -er '.witness | select(test("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))' "$policy")
+    fresh_phase guest-health
+    health "$previous"
+    fresh_phase enrollment
     candidate=$(jq -c --arg revision "$revision" '.revision=$revision' <<< "$previous")
     persist_accepted "$candidate"
-    jq -cn --arg target "$target" --arg fingerprint "$wanted" --arg membership "$(jq -er .witness "$policy")" \
-        --arg cluster "$(sql 'SELECT system_identifier FROM pg_control_system()')" \
-        --arg schema "$(backend_schema --no-owner --no-privileges)" --arg ledger "$(backend_ledger_hash)" \
+    jq -cn --arg target "$target" --arg fingerprint "$wanted" --arg membership "$witness" \
+        --arg cluster "$new_cluster" --arg schema "$schema" --arg ledger "$ledger" \
         '$ARGS.named + {already_enrolled:true}'
     exit
 fi
@@ -225,7 +234,9 @@ PHP_MEMBERSHIP
 witness=$(sql "SELECT m.id FROM tenant_memberships AS m JOIN tenants AS t ON t.id=m.tenant_id
     WHERE m.user_id IS NOT NULL AND m.state='active' AND NOT m.is_suspended AND t.name='SecPal development tenant'")
 [[ $witness =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]
-[[ $(backend_ledger_hash) == add031b713105ebedd9ec674ca9d06e1416a12e73b8d3daefbadb36496ac5177 ]]
+schema=$(backend_schema --no-owner --no-privileges)
+ledger=$(backend_ledger_hash)
+[[ $schema =~ ^$hash$ && $ledger == "$expected_ledger" ]]
 migrations_idle
 [[ $(sql "SELECT NOT rolcanlogin FROM pg_roles WHERE rolname='secpal_poc_migrate'") == t ]]
 fresh_phase start-workloads
@@ -254,4 +265,4 @@ persist_accepted "$candidate"
 rm -f -- "$store/prepared.json"
 sync -f "$store"
 jq -cn --arg target "$target" --arg fingerprint "$wanted" --arg membership "$witness" --arg cluster "$new_cluster" \
-    --arg schema "$(backend_schema --no-owner --no-privileges)" --arg ledger "$(backend_ledger_hash)" '$ARGS.named'
+    --arg schema "$schema" --arg ledger "$ledger" '$ARGS.named'
