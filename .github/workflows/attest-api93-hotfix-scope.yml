@@ -46,6 +46,11 @@ jobs:
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/SecPal/api/contents/$caller_path?ref=$GITHUB_SHA" |
             sed -E 's|^    uses: SecPal/deployment/\.github/workflows/attest-api93-hotfix-scope\.yml@[a-f0-9]{40} # Deployment #[0-9]+$|    uses: REVIEWED_DEPLOYMENT_SCOPE_SIGNER|' |
             sha256sum --check --status <(printf '%s  -\n' "$caller_sha256")
+          caller_test_sha256=7a92e5c95702db1a5fba5444a108c8befb474749692a17a4ef75b27adfd425c6
+          caller_test_path=tests/Policy/ContainerPublishingWorkflowTest.php
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/SecPal/api/contents/$caller_test_path?ref=$GITHUB_SHA" |
+            sed -E "s|^            'SecPal/deployment/\.github/workflows/attest-api93-hotfix-scope\.yml@[a-f0-9]{40}',$|            'REVIEWED_DEPLOYMENT_SCOPE_SIGNER',|" |
+            sha256sum --check --status <(printf '%s  -\n' "$caller_test_sha256")
           blobs='{
             ".github/scripts/native-ci.py": "acb2a2fb21080ed3a765d210598e670267a4ece1",
             ".github/workflows/container-image.yml": "58b39c8b487c43da93e8591785e45a7c8f3136e7",
@@ -57,8 +62,8 @@ jobs:
             "tests/native-ci.py": "99ac9f7c1663dfc1ba6145df58a53b5b20f7e16b"
           }'
           gh api "repos/SecPal/api/compare/$baseline...$GITHUB_SHA" |
-            jq -e --arg baseline "$baseline" --arg caller "$caller_path" --argjson blobs "$blobs" '
-              (($blobs | keys) + [$caller, "composer.lock", "tests/Policy/ContainerPublishingWorkflowTest.php"] | sort) as $scope
+            jq -e --arg baseline "$baseline" --arg caller "$caller_path" --arg caller_test "$caller_test_path" --argjson blobs "$blobs" '
+              (($blobs | keys) + [$caller, $caller_test, "composer.lock"] | sort) as $scope
               | .status == "ahead" and .behind_by == 0 and .merge_base_commit.sha == $baseline
                 and (.files | map(.filename) | sort) == $scope
                 and all(.files[]; . as $file | .status == "modified" and (has("previous_filename") | not)
