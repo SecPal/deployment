@@ -239,7 +239,7 @@ class DiscoveryContract(unittest.TestCase):
             with (patch("fcos_lab_discovery.verified_gh"),
                   patch("fcos_lab_discovery.HOTFIX_BASELINE", baseline),
                   patch("fcos_lab_discovery.HOTFIX_SOURCE", commit),
-                  patch("fcos_lab_discovery.protected_source") as main,
+                  patch("fcos_lab_discovery.github_json") as main,
                   patch("fcos_lab_discovery.hotfix_head", return_value=commit) as hotfix,
                   patch("fcos_lab_discovery.qualified_backend_source", return_value=nullcontext(result)) as verify):
                 actual = qualified_candidate("api", gh, current=False, installed_source=baseline)
