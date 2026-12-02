@@ -12,9 +12,9 @@ jobs:
   scope:
     if: >-
       github.repository == 'SecPal/api' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/security/deployment-93-openssl-composer' && github.ref_protected &&
+      github.ref == 'refs/heads/security/deployment-93-openssl-composer-native' && github.ref_protected &&
       github.workflow_ref ==
-      'SecPal/api/.github/workflows/publish-container.yml@refs/heads/security/deployment-93-openssl-composer'
+      'SecPal/api/.github/workflows/publish-container.yml@refs/heads/security/deployment-93-openssl-composer-native'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -29,9 +29,9 @@ jobs:
         run: |
           set -euo pipefail
           baseline=abb3bed3db54aa20335e054342ffa5f55b09b1be
-          branch=security/deployment-93-openssl-composer
+          branch=security/deployment-93-openssl-composer-native
           [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
-          gh api repos/SecPal/api/branches/security%2Fdeployment-93-openssl-composer |
+          gh api repos/SecPal/api/branches/security%2Fdeployment-93-openssl-composer-native |
             jq -e --arg branch "$branch" --arg commit "$GITHUB_SHA" --arg baseline "$baseline" '
               .name == $branch and .protected == true and .commit.sha == $commit
               and .commit.commit.verification.verified == true
@@ -41,25 +41,25 @@ jobs:
             sha256sum --check --status <(printf '%s  -\n' "$lock_sha256")
           # The caller selects this immutable workflow by the merge SHA of this change.
           # Only that self-reference and its review comment are omitted from the hash.
-          caller_sha256=edc0eb3ae60a465b8ca3cecd464cf7d4f28b6f48bd7ccd40144f48fad76ce669
+          caller_sha256=f481e6f88252f30227dda469d23fee99df8bb8e6c6f316ba2ce9548cf80e7938
           caller_path=.github/workflows/publish-container.yml
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/SecPal/api/contents/$caller_path?ref=$GITHUB_SHA" |
             sed -E 's|^    uses: SecPal/deployment/\.github/workflows/attest-api93-hotfix-scope\.yml@[a-f0-9]{40} # Deployment #[0-9]+$|    uses: REVIEWED_DEPLOYMENT_SCOPE_SIGNER|' |
             sha256sum --check --status <(printf '%s  -\n' "$caller_sha256")
-          caller_test_sha256=7a92e5c95702db1a5fba5444a108c8befb474749692a17a4ef75b27adfd425c6
+          caller_test_sha256=c4bfa3c60bdfb21136bd16b9ed5331f20473f995e488253c6b8fd0b45bf37925
           caller_test_path=tests/Policy/ContainerPublishingWorkflowTest.php
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/SecPal/api/contents/$caller_test_path?ref=$GITHUB_SHA" |
             sed -E "s|^            'SecPal/deployment/\.github/workflows/attest-api93-hotfix-scope\.yml@[a-f0-9]{40}',$|            'REVIEWED_DEPLOYMENT_SCOPE_SIGNER',|" |
             sha256sum --check --status <(printf '%s  -\n' "$caller_test_sha256")
           blobs='{
-            ".github/scripts/native-ci.py": "acb2a2fb21080ed3a765d210598e670267a4ece1",
-            ".github/workflows/container-image.yml": "58b39c8b487c43da93e8591785e45a7c8f3136e7",
+            ".github/scripts/native-ci.py": "2e55a0a7b4dd3f7d443804b04baa84c6c73fd1fe",
+            ".github/workflows/container-image.yml": "539ff8cbd4013bf2c09419fc4ad2310f71b1a46b",
             "docker/nginx/Containerfile": "a737d3cdd47a91a48adc7162a6eb37eb0a05f59a",
             "docker/php-fpm/Containerfile": "0a608578efea068a864fee4fe16bc7ee3beb2dc2",
             "docker/sqlite/build.sh": "5b05db1d67cb7041eec6649fbc0e849f6004c17c",
-            "scripts/scan-container-artifact.sh": "6b5f11cf87ca9eea4dc198e1dec8a52264a60385",
+            "scripts/scan-container-artifact.sh": "9963314c674bfe117f6b92a2695b70768a038684",
             "tests/docker/runtime-component.sh": "7d892a111bee7bf1ef22f8ff65c7d3e054c22777",
-            "tests/native-ci.py": "99ac9f7c1663dfc1ba6145df58a53b5b20f7e16b"
+            "tests/native-ci.py": "33a22a4dd177b9c0c8db56cd4769b2b75dc30877"
           }'
           gh api "repos/SecPal/api/compare/$baseline...$GITHUB_SHA" |
             jq -e --arg baseline "$baseline" --arg caller "$caller_path" --arg caller_test "$caller_test_path" --argjson blobs "$blobs" '

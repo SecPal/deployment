@@ -31,7 +31,7 @@ class AdapterContract(unittest.TestCase):
         from fcos_lab_rollout_adapter import HOTFIX_BASELINE, api_ancestry_source, publisher_branch, verify_attestation
 
         with patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", SOURCE):
-            self.assertEqual(publisher_branch("api", SOURCE), "security/deployment-93-openssl-composer")
+            self.assertEqual(publisher_branch("api", SOURCE), "security/deployment-93-openssl-composer-native")
             self.assertEqual(publisher_branch("api", "a" * 40), "main")
             self.assertEqual(publisher_branch("frontend", SOURCE), "main")
             self.assertEqual(api_ancestry_source(SOURCE), HOTFIX_BASELINE)
@@ -40,7 +40,7 @@ class AdapterContract(unittest.TestCase):
                 verify_attestation("gh", "proof", "bundle", SOURCE, {}, "api")
                 args = run.call_args.args[0]
                 self.assertEqual(args[args.index("--source-ref") + 1],
-                                 "refs/heads/security/deployment-93-openssl-composer")
+                                 "refs/heads/security/deployment-93-openssl-composer-native")
                 for flag in ("--source-digest", "--signer-digest"):
                     self.assertEqual(args[args.index(flag) + 1], SOURCE)
                 self.assertIn("--deny-self-hosted-runners", args)
