@@ -39,23 +39,30 @@ jobs:
           lock_sha256=45b27349a5ff3020fac15674ae37d88fce95cc84cd6f314efe7c9a91990126ab
           gh api -H 'Accept: application/vnd.github.raw+json' "repos/SecPal/api/contents/composer.lock?ref=$GITHUB_SHA" |
             sha256sum --check --status <(printf '%s  -\n' "$lock_sha256")
+          # The caller selects this immutable workflow by the merge SHA of this change.
+          # Only that self-reference and its review comment are omitted from the hash.
+          caller_sha256=edc0eb3ae60a465b8ca3cecd464cf7d4f28b6f48bd7ccd40144f48fad76ce669
+          caller_path=.github/workflows/publish-container.yml
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/SecPal/api/contents/$caller_path?ref=$GITHUB_SHA" |
+            sed -E 's|^    uses: SecPal/deployment/\.github/workflows/attest-api93-hotfix-scope\.yml@[a-f0-9]{40} # Deployment #[0-9]+$|    uses: REVIEWED_DEPLOYMENT_SCOPE_SIGNER|' |
+            sha256sum --check --status <(printf '%s  -\n' "$caller_sha256")
+          blobs='{
+            ".github/scripts/native-ci.py": "acb2a2fb21080ed3a765d210598e670267a4ece1",
+            ".github/workflows/container-image.yml": "58b39c8b487c43da93e8591785e45a7c8f3136e7",
+            "docker/nginx/Containerfile": "a737d3cdd47a91a48adc7162a6eb37eb0a05f59a",
+            "docker/php-fpm/Containerfile": "0a608578efea068a864fee4fe16bc7ee3beb2dc2",
+            "docker/sqlite/build.sh": "5b05db1d67cb7041eec6649fbc0e849f6004c17c",
+            "scripts/scan-container-artifact.sh": "6b5f11cf87ca9eea4dc198e1dec8a52264a60385",
+            "tests/docker/runtime-component.sh": "7d892a111bee7bf1ef22f8ff65c7d3e054c22777",
+            "tests/native-ci.py": "99ac9f7c1663dfc1ba6145df58a53b5b20f7e16b"
+          }'
           gh api "repos/SecPal/api/compare/$baseline...$GITHUB_SHA" |
-            jq -e --arg baseline "$baseline" '
-              ["composer.lock","docker/nginx/Containerfile","docker/php-fpm/Containerfile","docker/sqlite/build.sh"] as $packages
-              | ($packages + [
-                  ".github/scripts/native-ci.py",
-                  ".github/workflows/container-image.yml",
-                  ".github/workflows/publish-container.yml",
-                  "scripts/scan-container-artifact.sh",
-                  "tests/Policy/ContainerPublishingWorkflowTest.php",
-                  "tests/docker/runtime-component.sh",
-                  "tests/native-ci.py"
-                ]) as $scope
+            jq -e --arg baseline "$baseline" --arg caller "$caller_path" --argjson blobs "$blobs" '
+              (($blobs | keys) + [$caller, "composer.lock", "tests/Policy/ContainerPublishingWorkflowTest.php"] | sort) as $scope
               | .status == "ahead" and .behind_by == 0 and .merge_base_commit.sha == $baseline
-                and (.files | type == "array")
-                and (.files | map(.filename) as $files | ($files | length) == ($files | unique | length)
-                  and ($packages - $files | length) == 0 and ($files - $scope | length) == 0)
-                and all(.files[]; .status == "modified" and (has("previous_filename") | not))'
+                and (.files | map(.filename) | sort) == $scope
+                and all(.files[]; . as $file | .status == "modified" and (has("previous_filename") | not)
+                  and ($blobs[$file.filename] == null or $blobs[$file.filename] == $file.sha))'
       - name: Read the exact same-attempt native qualification
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
