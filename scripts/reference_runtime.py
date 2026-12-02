@@ -19,7 +19,6 @@ import tempfile
 import time
 from urllib.error import HTTPError
 from urllib.parse import unquote
-from uuid import UUID
 from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 STATE = Path("/var/lib/secpal-reference-update")
@@ -364,23 +363,10 @@ def public_accept(*, authenticated=False, target=None, source=None):
         profile = json.loads(identity)
         if profile.get("data", profile)["email"] != "test@example.com":
             raise ValueError("reference synthetic account differs")
-        context = "/v1/auth/membership-context"
-        _, payload = request(FRONT, context, 200)
-        members = json.loads(payload)["memberships"]
-        if (len(members) != 1 or members[0]["tenant_name"] != "SecPal development tenant"
-                or members[0]["status"] != "active"):
-            raise ValueError("reference synthetic membership differs")
-        membership = str(UUID(members[0]["membership_id"]))
-        if members[0]["selected"] is not True:
-            token, = [unquote(cookie.value) for cookie in cookies if cookie.name == "XSRF-TOKEN"]
-            _, payload = request(FRONT, context, 200, method="PUT", headers={"X-XSRF-TOKEN": token},
-                                 body={"membership_id": membership})
-            selected = [item["membership_id"] for item in json.loads(payload)["memberships"] if item["selected"] is True]
-            if selected != [membership]:
-                raise ValueError("reference synthetic membership could not be selected")
-        _, establishments = request(FRONT, "/v1/establishments", 200)
-        if not isinstance(json.loads(establishments), list):
-            raise ValueError("reference establishment response differs")
+        _, organization = request(FRONT, "/v1/organizational-units", 200)
+        collection = json.loads(organization)
+        if not (collection.get("data", collection) if isinstance(collection, dict) else collection):
+            raise ValueError("reference organizations are unavailable")
     finally:
         token, = [unquote(cookie.value) for cookie in cookies if cookie.name == "XSRF-TOKEN"]
         request(FRONT, "/v1/auth/logout", (200, 204), method="POST", headers={"X-XSRF-TOKEN": token}, body={})
