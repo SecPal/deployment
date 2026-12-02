@@ -467,10 +467,10 @@ verify_signature() {
     local version expected_hash source_ref=refs/heads/main signer_digest=$publisher
     local signer_workflow=SecPal/$product/.github/workflows/publish-container.yml
     if [[ $product == api && -n $hotfix_source && $publisher == "$hotfix_source" ]]; then
-        source_ref=refs/heads/security/deployment-93-openssl
+        source_ref=refs/heads/security/deployment-93-openssl-composer
     fi
     if [[ -n $scope ]]; then
-        [[ $scope == hotfix && $source_ref == refs/heads/security/deployment-93-openssl &&
+        [[ $scope == hotfix && $source_ref == refs/heads/security/deployment-93-openssl-composer &&
             $hotfix_scope_signer =~ ^$sha$ ]] || return 1
         signer_workflow=SecPal/deployment/.github/workflows/attest-api93-hotfix-scope.yml
         signer_digest=$hotfix_scope_signer

@@ -24,7 +24,7 @@ class ReferenceContract(unittest.TestCase):
         source = "b" * 40
         endpoint = (
             "repos/SecPal/api/actions/workflows/publish-container.yml/runs"
-            f"?branch=security%2Fdeployment-93-openssl&head_sha={source}&event=push&status=success&per_page=2"
+            f"?branch=security%2Fdeployment-93-openssl-composer&head_sha={source}&event=push&status=success&per_page=2"
         )
         with (patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", source),
               patch("reference_update.build_opener") as opener):
@@ -34,7 +34,7 @@ class ReferenceContract(unittest.TestCase):
             self.assertEqual(request.full_url, "https://api.github.com/" + endpoint)
             for invalid in (
                 endpoint.replace(source, "c" * 40),
-                endpoint.replace("security%2Fdeployment-93-openssl", "security%2Fother"),
+                endpoint.replace("security%2Fdeployment-93-openssl-composer", "security%2Fother"),
                 endpoint.replace("status=success", "status=in_progress"),
             ):
                 with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "unexpected reference forge route"):
