@@ -24,7 +24,7 @@ from fcos_lab_discovery import get, protected_source, qualified_candidate, regis
 from fcos_lab_rollout_adapter import API_ARCHIVE, API_IMAGE, DIGEST, FRONTEND_ARCHIVE, IMAGE, RUNTIME_SOURCE as FILE, Backend, Frontend
 from fcos_lab_rollout import LAB_API_PINS, git
 from fcos_lab_rollout_adapter import ProposalFailure, QualificationUnavailable, admit_source_text, github_json, proposal_stage
-from fcos_lab_rollout_adapter import backend_proof, publisher_children, verify_frontend_attestation
+from fcos_lab_rollout_adapter import api_ancestry_source, backend_proof, publisher_children, verify_frontend_attestation
 from image_attestation_runtime import CLOUD_GH_RELEASES, stage_gh_cli
 
 UPSTREAM = "SecPal/frontend"
@@ -315,7 +315,8 @@ def archived_selection(product, installed, gh):
         installed = replace(installed, expires=selected.expires)
     if selected == installed:
         return None
-    relationship = github_json(gh, f"repos/SecPal/{product}/compare/{installed.source}...{source}")
+    origin = api_ancestry_source(installed.source) if product == "api" else installed.source
+    relationship = github_json(gh, f"repos/SecPal/{product}/compare/{origin}...{source}")
     if source_relationship(relationship) != "ahead":
         raise ValueError("the qualified source does not advance the installed source")
     return selected
@@ -369,8 +370,9 @@ def publish(proposal, base, text, *, token):
         return f"another {lane} proposal is open"
 
     candidate_run = registry_candidate(upstream, get)
+    origin = api_ancestry_source(current.source) if backend else current.source
     if (candidate_run != proposal.publication
-            or source_relationship(get(f"repos/{upstream}/compare/{current.source}...{proposal.source}")) != "ahead"):
+            or source_relationship(get(f"repos/{upstream}/compare/{origin}...{proposal.source}")) != "ahead"):
         return "publisher candidate changed"
 
     path = BACKEND_DRAFT_FILE if backend else FILE

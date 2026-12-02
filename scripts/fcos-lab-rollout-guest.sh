@@ -32,6 +32,8 @@ hash='[a-f0-9]{64}'
 roles=(api php-fpm frontend worker-general worker-hash-chain scheduler postgres gateway crowdsec spoa)
 backend_roles=(api php-fpm worker-general worker-hash-chain scheduler)
 api_image=ghcr.io/secpal/api
+hotfix_source=''
+hotfix_scope_signer=''
 request_transport=registry
 archive_max=150000000
 
@@ -461,7 +463,18 @@ verify_archived_frontend() {
 }
 
 verify_signature() {
-    local subject=$1 bundle=$2 publisher=$3 product=$4 version expected_hash
+    local subject=$1 bundle=$2 publisher=$3 product=$4 scope=${5:-}
+    local version expected_hash source_ref=refs/heads/main signer_digest=$publisher
+    local signer_workflow=SecPal/$product/.github/workflows/publish-container.yml
+    if [[ $product == api && -n $hotfix_source && $publisher == "$hotfix_source" ]]; then
+        source_ref=refs/heads/security/deployment-93-openssl
+    fi
+    if [[ -n $scope ]]; then
+        [[ $scope == hotfix && $source_ref == refs/heads/security/deployment-93-openssl &&
+            $hotfix_scope_signer =~ ^$sha$ ]] || return 1
+        signer_workflow=SecPal/deployment/.github/workflows/attest-api93-hotfix-scope.yml
+        signer_digest=$hotfix_scope_signer
+    fi
     expected_hash=$(awk -v platform="$platform" '$1 == platform { print $2 }' "$peer/gh-binary-sha256.txt") || return 1
     [[ $expected_hash =~ ^$hash$ && $(sha256sum < "$peer/gh") == "$expected_hash  -" ]] || return 1
     version=$("$peer/gh" --version) || return 1
@@ -469,9 +482,26 @@ verify_signature() {
     env -i PATH=/usr/bin:/bin HOME="$scratch" GH_CONFIG_DIR="$scratch" GH_PROMPT_DISABLED=1 \
         GH_NO_UPDATE_NOTIFIER=1 GH_NO_EXTENSION_UPDATE_NOTIFIER=1 GH_TELEMETRY=false timeout 120 \
         "$peer/gh" attestation verify "$subject" --bundle "$bundle" \
-        --repo "SecPal/$product" --signer-workflow "SecPal/$product/.github/workflows/publish-container.yml" \
-        --source-ref refs/heads/main --source-digest "$publisher" --signer-digest "$publisher" \
+        --repo "SecPal/$product" --signer-workflow "$signer_workflow" \
+        --source-ref "$source_ref" --source-digest "$publisher" --signer-digest "$signer_digest" \
         --deny-self-hosted-runners --hostname github.com > /dev/null 2>&1
+}
+
+bind_hotfix_pins() {
+    local adapter sources signers
+    # Read the same pins as the controller from the admitted Deployment revision.
+    adapter=$(git_object show "$revision:scripts/fcos_lab_rollout_adapter.py") || return 1
+    sources=$(sed -nE 's/^HOTFIX_SOURCE = (.*)$/\1/p' <<< "$adapter") || return 1
+    signers=$(sed -nE 's/^HOTFIX_SCOPE_SIGNER = (.*)$/\1/p' <<< "$adapter") || return 1
+    hotfix_source='' hotfix_scope_signer=''
+    if [[ $sources == None && $signers == None ]]; then
+        return 0
+    fi
+    local quoted_sha="^\"($sha)\"$"
+    [[ $sources =~ $quoted_sha ]] || return 1
+    hotfix_source=${BASH_REMATCH[1]}
+    [[ $signers =~ $quoted_sha ]] || return 1
+    hotfix_scope_signer=${BASH_REMATCH[1]}
 }
 
 decode_backend_evidence() {
@@ -529,6 +559,9 @@ verify_archived_backend() {
         [[ $(sha256sum < "$scratch/receipt") == "${pair#sha256:}  -" ]] &&
         verify_signature "$scratch/receipt" "$scratch/bundle.jsonl" "$publisher" api &&
         verify_signature "$scratch/source-security.json" "$scratch/bundle.jsonl" "$publisher" api || return 1
+    if [[ -n $hotfix_source && $publisher == "$hotfix_source" ]]; then
+        verify_signature "$scratch/receipt" "$scratch/bundle.jsonl" "$publisher" api hotfix || return 1
+    fi
     jq -e --arg source "$publisher" '
         .schema_version == "1.0.0" and .published == false and .qualification == "SUCCEEDED"
         and .source.repository == "https://github.com/SecPal/api"
@@ -805,9 +838,14 @@ prepare_backend() {
         $(frontend_field "$revision" FRONTEND_DIGEST "$digest") == "$(frontend_field "$previous" FRONTEND_DIGEST "$digest")" &&
         $(frontend_field "$revision" FRONTEND_SOURCE_COMMIT "$sha") == "$(frontend_field "$previous" FRONTEND_SOURCE_COMMIT "$sha")" ]] || return 1
     helper=$(backend_step helper-identity backend_helper_hash) &&
+        backend_step helper-identity bind_hotfix_pins &&
         backend_expiry "$expires" &&
         singleton_roles && snapshot=$(backend_step database-snapshot backend_database) &&
         rollback=$(backend_step compatibility-evidence backend_compatibility "${previous_values[1]}" "$pair") || return 1
+    if [[ -n $hotfix_source && $publisher == "$hotfix_source" ]]; then
+        [[ ${previous_values[0]} == abb3bed3db54aa20335e054342ffa5f55b09b1be && $rollback != '{'* &&
+            $request_transport == oci-archive-v1 ]] || return 1
+    fi
     if [[ $rollback == '{'* ]]; then
         migration=$(jq -ec '.migration' <<< "$rollback") &&
             postgres=$(backend_step database-snapshot backend_postgres_identity) || return 1

@@ -27,6 +27,57 @@ SOURCE = "7" * 40
 
 
 class AdapterContract(unittest.TestCase):
+    def test_api_hotfix_ref_is_bound_to_one_exact_source_and_never_used_for_frontend(self):
+        from fcos_lab_rollout_adapter import HOTFIX_BASELINE, api_ancestry_source, publisher_branch, verify_attestation
+
+        with patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", SOURCE):
+            self.assertEqual(publisher_branch("api", SOURCE), "security/deployment-93-openssl")
+            self.assertEqual(publisher_branch("api", "a" * 40), "main")
+            self.assertEqual(publisher_branch("frontend", SOURCE), "main")
+            self.assertEqual(api_ancestry_source(SOURCE), HOTFIX_BASELINE)
+            self.assertEqual(api_ancestry_source("a" * 40), "a" * 40)
+            with patch("fcos_lab_rollout_adapter.subprocess.run") as run:
+                verify_attestation("gh", "proof", "bundle", SOURCE, {}, "api")
+                args = run.call_args.args[0]
+                self.assertEqual(args[args.index("--source-ref") + 1],
+                                 "refs/heads/security/deployment-93-openssl")
+                for flag in ("--source-digest", "--signer-digest"):
+                    self.assertEqual(args[args.index(flag) + 1], SOURCE)
+                self.assertIn("--deny-self-hosted-runners", args)
+
+            with self.assertRaisesRegex(ValueError, "independent scope signer"):
+                verify_attestation("gh", "proof", "bundle", SOURCE, {}, "api", scope=True)
+            with (patch("fcos_lab_rollout_adapter.HOTFIX_SCOPE_SIGNER", "b" * 40),
+                  patch("fcos_lab_rollout_adapter.subprocess.run") as run):
+                verify_attestation("gh", "proof", "bundle", SOURCE, {}, "api", scope=True)
+                args = run.call_args.args[0]
+                self.assertEqual(args[args.index("--signer-digest") + 1], "b" * 40)
+                self.assertEqual(args[args.index("--source-digest") + 1], SOURCE)
+                self.assertEqual(args[args.index("--signer-workflow") + 1],
+                                 "SecPal/deployment/.github/workflows/attest-api93-hotfix-scope.yml")
+
+    def test_protected_hotfix_scope_is_rechecked_outside_the_publisher(self):
+        from fcos_lab_rollout_adapter import HOTFIX_BASELINE, HOTFIX_BRANCH, hotfix_head
+
+        branch = {"name": HOTFIX_BRANCH, "protected": True, "commit": {
+            "sha": SOURCE, "commit": {"verification": {"verified": True}},
+        }}
+        files = [{"filename": name, "status": "modified"} for name in (
+            "docker/nginx/Containerfile", "docker/php-fpm/Containerfile", "docker/sqlite/build.sh",
+        )] + [{"filename": ".github/scripts/native-ci.py", "status": "modified"}]
+        comparison = {"status": "ahead", "ahead_by": 1, "behind_by": 0, "files": files,
+                      "merge_base_commit": {"sha": HOTFIX_BASELINE}}
+        with patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", SOURCE):
+            with patch("fcos_lab_rollout_adapter.github_json", side_effect=[branch, comparison]):
+                self.assertEqual(hotfix_head("gh"), SOURCE)
+            outside_scope = dict(comparison, files=files + [{"filename": "routes/api.php", "status": "modified"}])
+            with (patch("fcos_lab_rollout_adapter.github_json", side_effect=[branch, outside_scope]),
+                  self.assertRaisesRegex(ValueError, "hotfix changed files outside")):
+                hotfix_head("gh")
+            with (patch("fcos_lab_rollout_adapter.github_json", return_value=dict(branch, protected=False)),
+                  self.assertRaisesRegex(ValueError, "protected API hotfix head")):
+                hotfix_head("gh")
+
     def test_missing_retained_predecessor_cannot_fall_back_to_actions(self):
         from fcos_lab_rollout_adapter import FRONTEND_ARCHIVE, verified_frontend_archive
 
@@ -777,23 +828,44 @@ class GuestContract(unittest.TestCase):
                       "subject": {"repository": "SecPal/api", "commit": SOURCE}, "gate_state": "CLEAN",
                       "operation": {"name": "TRIVY_REPOSITORY_SCAN", "status": "SUCCEEDED"},
                       "database": {"status": "FRESH", "updated_at": "2026-01-01T00:00:00Z", "next_update": source_end}}
-        command = ('source "$1"; scratch=$2; platform=linux/arm64; '
-                   'verify_signature() { [[ "$4" == api && $(cat "$2") == verified ]]; }; '
+        command = ('source "$1"; scratch=$2; platform=linux/arm64; revision=$8; '
+                   'git_object() { [[ $* == "show $revision:scripts/fcos_lab_rollout_adapter.py" ]] '
+                   '&& cat "$scratch/adapter"; }; '
+                   'verify_signature() { '
+                   '[[ "$4" == api ]] || return 1; '
+                   'case "$(cat "$2"):${5:-}" in '
+                   'verified:) [[ -z "$hotfix_source" ]];; '
+                   'off-main:) [[ "$hotfix_source" == "$3" ]];; '
+                   'off-main-with-scope:) [[ "$hotfix_source" == "$3" ]];; '
+                   'off-main-with-scope:hotfix) [[ "$hotfix_source" == "$3" && "$hotfix_scope_signer" == "$revision" ]];; '
+                   '*) return 1;; esac; }; '
+                   'bind_hotfix_pins && '
                    'verify_archived_backend "$3" "$4" "$5" "$6" "$7"')
-        for case in ("admitted", "wrong-pair", "wrong-index", "unsigned", "published", "late", "unqualified-source"):
+        signer = "e" * 40
+        for case in ("admitted", "wrong-pair", "wrong-index", "unsigned", "published", "late", "unqualified-source",
+                     "hotfix", "missing-scope", "missing-pins", "wrong-signer", "duplicate-pin"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 raw = json.dumps(dict(receipt, published=case == "published")).encode()
                 pair = "sha256:" + hashlib.sha256(raw).hexdigest()
                 bundle = b"refused" if case == "unsigned" else b"verified"
+                pins = "HOTFIX_SOURCE = None\nHOTFIX_SCOPE_SIGNER = None\n"
+                if case in {"hotfix", "missing-scope", "missing-pins", "wrong-signer", "duplicate-pin"}:
+                    bundle = b"off-main" if case == "missing-scope" else b"off-main-with-scope"
+                    if case != "missing-pins":
+                        scope_signer = "d" * 40 if case == "wrong-signer" else signer
+                        pins = f'HOTFIX_SOURCE = "{SOURCE}"\nHOTFIX_SCOPE_SIGNER = "{scope_signer}"\n'
+                        if case == "duplicate-pin":
+                            pins += f'HOTFIX_SOURCE = "{SOURCE}"\n'
+                (Path(tmp) / "adapter").write_text(pins)
                 scan = json.dumps(dict(assessment, gate_state="UNKNOWN" if case == "unqualified-source" else "CLEAN")).encode()
                 (Path(tmp) / "proof").write_bytes(b"".join(base64.b64encode(b) + b"\n" for b in (raw, bundle, scan)))
                 result = subprocess.run(["bash", "-c", command, "test", self.guest, tmp, SOURCE,
                                          DIGEST if case == "wrong-pair" else pair,
                                          DIGEST if case == "wrong-index" else indexes["nginx"], indexes["php-fpm"],
-                                         "2041-01-01T00:00:00Z" if case == "late" else expiry],
+                                         "2041-01-01T00:00:00Z" if case == "late" else expiry, signer],
                                         capture_output=True, check=False)
-                self.assertEqual(result.returncode == 0, case == "admitted", result.stderr)
-                if case == "admitted":
+                self.assertEqual(result.returncode == 0, case in {"admitted", "hotfix"}, result.stderr)
+                if case in {"admitted", "hotfix"}:
                     self.assertEqual((Path(tmp) / "nginx.child").read_text().strip(), "sha256:" + "4" * 64)
                     self.assertEqual((Path(tmp) / "fpm.child").read_text().strip(), "sha256:" + "6" * 64)
 
@@ -851,6 +923,7 @@ class GuestContract(unittest.TestCase):
             child=$(pin 1)
             frontend_field() { printf 'unchanged\n'; }
             backend_helper_hash() { printf 'helper\n'; }
+            git_object() { printf '%s\n' 'HOTFIX_SOURCE = None' 'HOTFIX_SCOPE_SIGNER = None'; }
             backend_expiry() { return 0; }
             singleton_roles() { return 0; }
             backend_database() { printf '%064d\n' 1; }

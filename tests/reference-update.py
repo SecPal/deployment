@@ -4,6 +4,7 @@
 
 """Contract for the bounded public reference transaction."""
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import sys
@@ -14,14 +15,34 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from reference_update import Pin, compatible, planned_change, validate_enrollment
+from reference_update import Pin, compatible, forge, planned_change, validate_enrollment
 from reference_runtime import Container, apply, lanepaths, render_api_release, render_pin, source_offer
 
 
 class ReferenceContract(unittest.TestCase):
+    def test_reference_forge_allows_only_the_pinned_encoded_hotfix_run_query(self):
+        source = "b" * 40
+        endpoint = (
+            "repos/SecPal/api/actions/workflows/publish-container.yml/runs"
+            f"?branch=security%2Fdeployment-93-openssl&head_sha={source}&event=push&status=success&per_page=2"
+        )
+        with (patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", source),
+              patch("reference_update.build_opener") as opener):
+            opener.return_value.open.return_value = BytesIO(b'{"workflow_runs":[]}')
+            self.assertEqual(forge("gh", endpoint), {"workflow_runs": []})
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.full_url, "https://api.github.com/" + endpoint)
+            for invalid in (
+                endpoint.replace(source, "c" * 40),
+                endpoint.replace("security%2Fdeployment-93-openssl", "security%2Fother"),
+                endpoint.replace("status=success", "status=in_progress"),
+            ):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "unexpected reference forge route"):
+                    forge("gh", invalid)
+
     def test_qualified_migration_binds_both_database_states_and_backward_evidence(self):
-        previous = SimpleNamespace(pair="sha256:" + "a" * 64)
-        candidate = SimpleNamespace(pair="sha256:" + "b" * 64)
+        previous = SimpleNamespace(source="a" * 40, pair="sha256:" + "a" * 64)
+        candidate = SimpleNamespace(source="b" * 40, pair="sha256:" + "b" * 64)
         database = {"schema": "1" * 64, "ledger": "2" * 64}
         advanced = {"schema": "3" * 64, "ledger": "4" * 64}
         record = {
@@ -40,6 +61,11 @@ class ReferenceContract(unittest.TestCase):
 
         self.assertEqual(validate(record), advanced)
         self.assertEqual(validate(record, advanced), advanced)
+        with (patch("fcos_lab_rollout_adapter.HOTFIX_SOURCE", candidate.source),
+              patch("fcos_lab_rollout_adapter.HOTFIX_BASELINE", previous.source),
+              self.assertRaisesRegex(ValueError, "schema-free predecessor")):
+            validate(record)
+
         for invalid in (
             dict(record, rollback=None),
             dict(record, ledger="9" * 64),

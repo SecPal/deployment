@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 SecPal Contributors
+# SPDX-License-Identifier: MIT
+
+---
+name: "Attest the API #93 hotfix source"
+"on":
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  scope:
+    if: >-
+      github.repository == 'SecPal/api' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/security/deployment-93-openssl' && github.ref_protected &&
+      github.workflow_ref ==
+      'SecPal/api/.github/workflows/publish-container.yml@refs/heads/security/deployment-93-openssl'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
+    steps:
+      - name: Verify the exact protected API source outside the candidate tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          baseline=abb3bed3db54aa20335e054342ffa5f55b09b1be
+          branch=security/deployment-93-openssl
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
+          gh api repos/SecPal/api/branches/security%2Fdeployment-93-openssl |
+            jq -e --arg branch "$branch" --arg commit "$GITHUB_SHA" '
+              .name == $branch and .protected == true and .commit.sha == $commit
+              and .commit.commit.verification.verified == true'
+          gh api "repos/SecPal/api/compare/$baseline...$GITHUB_SHA" |
+            jq -e --arg baseline "$baseline" '
+              ["docker/nginx/Containerfile","docker/php-fpm/Containerfile","docker/sqlite/build.sh"] as $packages
+              | ($packages + [
+                  ".github/scripts/native-ci.py",
+                  ".github/workflows/container-image.yml",
+                  ".github/workflows/publish-container.yml",
+                  "scripts/scan-container-artifact.sh",
+                  "tests/Policy/ContainerPublishingWorkflowTest.php",
+                  "tests/docker/runtime-component.sh",
+                  "tests/native-ci.py"
+                ]) as $scope
+              | .status == "ahead" and .behind_by == 0 and .merge_base_commit.sha == $baseline
+                and (.files | type == "array")
+                and (.files | map(.filename) as $files | ($files | length) == ($files | unique | length)
+                  and ($packages - $files | length) == 0 and ($files - $scope | length) == 0)
+                and all(.files[]; .status == "modified" and (has("previous_filename") | not))'
+      - name: Read the exact same-attempt native qualification
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: api-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: candidate
+      - name: Bind the independent scope to the existing signed pair
+        run: |
+          set -euo pipefail
+          receipt=candidate/unpublished-runtime-pair.json
+          bundle=candidate/bundle.jsonl
+          jq -e --arg source "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
+            .source.repository == "https://github.com/SecPal/api" and .source.commit == $source
+            and .qualification == "SUCCEEDED" and .published == false
+            and .workflow.repository == "SecPal/api" and .workflow.run_id == $run
+            and (.workflow.run_attempt | test("^[1-9][0-9]*$"))
+            and (.workflow.run_attempt | tonumber) <= ($attempt | tonumber)
+          ' "$receipt"
+          invocation="https://github.com/SecPal/api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          gh attestation verify "$receipt" --bundle "$bundle" --repo SecPal/api \
+            --signer-workflow SecPal/api/.github/workflows/publish-container.yml \
+            --signer-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
+            --deny-self-hosted-runners --format json |
+            jq -e --arg invocation "$invocation" '
+              length > 0 and all(.[];
+                .verificationResult.signature.certificate.runInvocationURI == $invocation)'
+      - name: Sign the independently verified scope for the exact existing receipt
+        id: scope
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: candidate/unpublished-runtime-pair.json
+          push-to-registry: false
+          create-storage-record: false
+      - name: Give the verified scope bundle a stable name
+        env:
+          BUNDLE: ${{ steps.scope.outputs.bundle-path }}
+        run: install -m 0600 "$BUNDLE" scope.bundle.jsonl
+      - name: Retain the independent proof in this Actions run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-hotfix-scope-${{ github.run_id }}-${{ github.run_attempt }}
+          path: scope.bundle.jsonl
+          if-no-files-found: error
+          retention-days: 14

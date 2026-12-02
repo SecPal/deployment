@@ -29,7 +29,7 @@ import tarfile
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 from urllib.request import (
     HTTPRedirectHandler, HTTPSHandler, HTTPCookieProcessor, ProxyHandler, Request, build_opener,
 )
@@ -45,6 +45,25 @@ DIGEST = r"sha256:[0-9a-f]{64}"
 IMAGE = "ghcr.io/secpal/frontend"
 API_IMAGE = "ghcr.io/secpal/api"
 API_ARCHIVE = "oci-archive-v1"
+HOTFIX_BRANCH = "security/deployment-93-openssl"
+HOTFIX_BASELINE = "abb3bed3db54aa20335e054342ffa5f55b09b1be"
+HOTFIX_SOURCE = None
+HOTFIX_SCOPE_SIGNER = None
+HOTFIX_SCOPE_WORKFLOW = "SecPal/deployment/.github/workflows/attest-api93-hotfix-scope.yml"
+HOTFIX_PACKAGING = {
+    "docker/nginx/Containerfile",
+    "docker/php-fpm/Containerfile",
+    "docker/sqlite/build.sh",
+}
+HOTFIX_SCOPE = HOTFIX_PACKAGING | {
+    ".github/scripts/native-ci.py",
+    ".github/workflows/container-image.yml",
+    ".github/workflows/publish-container.yml",
+    "scripts/scan-container-artifact.sh",
+    "tests/Policy/ContainerPublishingWorkflowTest.php",
+    "tests/docker/runtime-component.sh",
+    "tests/native-ci.py",
+}
 FRONTEND_ARCHIVE = "oci-archive-v1 frontend"
 ARCHIVE_MAX = 150_000_000
 OPERATIONS = {"observe", "prepare", "activate", "accept", "rollback"}
@@ -327,13 +346,48 @@ def backend_diagnostic(stage):
     print(f"FCOS lab backend operation failed: fcos-lab-backend.{stage}", file=sys.stderr)
 
 
-def verify_attestation(gh, subject, bundle, source, environment, product, *, report=False):
+def publisher_branch(product, source):
+    if product == "api" and HOTFIX_SOURCE is not None and source == HOTFIX_SOURCE:
+        return HOTFIX_BRANCH
+    return "main"
+
+
+def api_ancestry_source(source):
+    # The package-only branch did not advance the installed application tree.
+    return HOTFIX_BASELINE if publisher_branch("api", source) == HOTFIX_BRANCH else source
+
+
+def hotfix_head(gh):
+    branch = github_json(gh, "repos/SecPal/api/branches/" + quote(HOTFIX_BRANCH, safe=""))
+    commit = branch["commit"]
+    source = commit["sha"]
+    if (branch["name"] != HOTFIX_BRANCH or branch["protected"] is not True
+            or commit["commit"]["verification"]["verified"] is not True
+            or re.fullmatch(r"[a-f0-9]{40}", source) is None or source != HOTFIX_SOURCE):
+        raise ValueError("invalid protected API hotfix head")
+    comparison = github_json(gh, f"repos/SecPal/api/compare/{HOTFIX_BASELINE}...{source}")
+    files = comparison["files"]
+    names = {item["filename"] for item in files}
+    if (comparison["status"] != "ahead" or comparison["behind_by"] != 0
+            or comparison["merge_base_commit"]["sha"] != HOTFIX_BASELINE
+            or len(files) != len(names) or not HOTFIX_PACKAGING <= names <= HOTFIX_SCOPE
+            or any(item["status"] != "modified" or "previous_filename" in item for item in files)):
+        raise ValueError("API hotfix changed files outside its independently admitted scope")
+    return source
+
+
+def verify_attestation(gh, subject, bundle, source, environment, product, *, report=False, scope=False):
     output = ["--format", "json"] if report else []
+    branch = publisher_branch(product, source)
+    signer, workflow = source, f"SecPal/{product}/.github/workflows/publish-container.yml"
+    if scope:
+        if branch != HOTFIX_BRANCH or re.fullmatch(r"[a-f0-9]{40}", HOTFIX_SCOPE_SIGNER or "") is None:
+            raise ValueError("the independent scope signer is not pinned for this API source")
+        signer, workflow = HOTFIX_SCOPE_SIGNER, HOTFIX_SCOPE_WORKFLOW
     result = subprocess.run(
         [gh, "attestation", "verify", subject, "--bundle", bundle, "--repo", f"SecPal/{product}",
-         "--signer-workflow", f"SecPal/{product}/.github/workflows/publish-container.yml",
-         "--source-ref", "refs/heads/main", "--source-digest", source,
-         "--signer-digest", source, "--deny-self-hosted-runners", "--hostname", "github.com", *output],
+         "--signer-workflow", workflow, "--source-ref", f"refs/heads/{branch}", "--source-digest", source,
+         "--signer-digest", signer, "--deny-self-hosted-runners", "--hostname", "github.com", *output],
         env=environment, check=True, timeout=120, stdout=subprocess.PIPE if report else subprocess.DEVNULL,
     )
     if report:
@@ -428,6 +482,10 @@ def verify_api_candidate(directory, source, gh, environment, *, current=True, se
         return found.pop()
 
     invocation = publisher_invocation(report)
+    if publisher_branch("api", source) == HOTFIX_BRANCH:
+        scope_report = verify_attestation(gh, receipt, bundle, source, environment, "api", report=True, scope=True)
+        if publisher_invocation(scope_report) != invocation:
+            raise ValueError("the independent API scope belongs to another publisher invocation")
     signed = re.fullmatch(rf"https://github.com/SecPal/api/actions/runs/{run}/attempts/([1-9][0-9]*)", invocation)
     if signed is None or int(signed[1]) < int(attempt):
         raise ValueError("API candidate evidence belongs to another publisher attempt")
@@ -487,7 +545,7 @@ def download_publisher_artifact(gh, product, run, source, name, output, limit):
     artifact_id, advertised = artifact["id"], artifact["size_in_bytes"]
     if (artifact["name"] != name or artifact["expired"] is not False
             or artifact["workflow_run"]["id"] != run or artifact["workflow_run"]["head_sha"] != source
-            or artifact["workflow_run"]["head_branch"] != "main"
+            or artifact["workflow_run"]["head_branch"] != publisher_branch(product, source)
             or type(artifact_id) is not int or artifact_id <= 0
             or type(advertised) is not int or not 0 < advertised <= limit
             or re.fullmatch(DIGEST, artifact["digest"]) is None):
@@ -820,27 +878,44 @@ def archived_component_evidence(repo, release, previous, protected_main):
     return None
 
 
+def api_publisher_runs(source):
+    branch = quote(publisher_branch("api", source), safe="")
+    return ("repos/SecPal/api/actions/workflows/publish-container.yml/runs"
+            f"?branch={branch}&head_sha={source}&event=push&status=success&per_page=2")
+
+
 @contextmanager
 def qualified_backend_source(source, gh, *, current=True):
     if re.fullmatch(r"[a-f0-9]{40}", source) is None:
         raise ValueError("invalid protected API source")
-    prefix = "repos/SecPal/api/actions/workflows/publish-container.yml/runs"
+    branch = publisher_branch("api", source)
+    if current and branch == HOTFIX_BRANCH and hotfix_head(gh) != source:
+        raise QualificationUnavailable("the exact protected API hotfix source is unavailable")
     with tempfile.TemporaryDirectory(prefix="fcos-lab-archive-") as temporary:
         root = Path(temporary)
         verification_env = publisher_environment(temporary)
         verified_gh(gh, verification_env)
-        listing = github_json(gh, f"{prefix}?branch=main&head_sha={source}&event=push&status=success&per_page=2")
+        listing = github_json(gh, api_publisher_runs(source))
         if not listing["workflow_runs"]:
-            raise QualificationUnavailable("no qualified API candidate for protected main")
+            raise QualificationUnavailable("no qualified candidate for the selected protected API source")
         run, = listing["workflow_runs"]
         run_id, attempt = run["id"], run["run_attempt"]
-        if (run["head_sha"] != source or run["head_branch"] != "main"
+        if (run["head_sha"] != source or run["head_branch"] != branch
                 or run["head_repository"]["full_name"] != "SecPal/api" or run["event"] != "push"
                 or run["path"] != ".github/workflows/publish-container.yml" or run["conclusion"] != "success"
                 or any(type(value) is not int or value < 1 for value in (run_id, attempt))):
-            raise ValueError("archived API producer is outside protected main")
+            raise ValueError("archived API producer is outside the selected protected source")
         qualification = root / "qualification"
         download_publisher_artifact(gh, "api", run_id, source, f"api-candidate-{run_id}-{attempt}", qualification, 8 * 1024**2)
+        if branch == HOTFIX_BRANCH:
+            scope = root / "scope"
+            download_publisher_artifact(gh, "api", run_id, source, f"api-hotfix-scope-{run_id}-{attempt}", scope, 1024**2)
+            receipt_bundle = qualification / "bundle.jsonl"
+            independent_bundle = scope / "scope.bundle.jsonl"
+            if not independent_bundle.is_file() or independent_bundle.is_symlink():
+                raise ValueError("missing independent API scope bundle")
+            receipt_bundle.write_bytes(receipt_bundle.read_bytes().rstrip(b"\n") + b"\n"
+                                       + independent_bundle.read_bytes().strip() + b"\n")
         children, _ = verify_api_candidate(
             qualification, source, gh, verification_env, current=current, selected=(run_id, attempt),
         )

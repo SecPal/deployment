@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
 from zipfile import BadZipFile
 
@@ -59,7 +60,12 @@ def pin(value):
 
 
 def forge(_gh, endpoint):
-    if not re.fullmatch(r"repos/SecPal/(deployment|frontend|api)/[a-zA-Z0-9._/?&=-]+", endpoint):
+    hotfix_endpoint = "repos/SecPal/api/branches/" + quote(publisher.HOTFIX_BRANCH, safe="")
+    allowed_hotfix = endpoint == hotfix_endpoint or (
+        publisher.HOTFIX_SOURCE is not None and endpoint == publisher.api_publisher_runs(publisher.HOTFIX_SOURCE)
+    )
+    if not allowed_hotfix and not re.fullmatch(
+            r"repos/SecPal/(deployment|frontend|api)/[a-zA-Z0-9._/?&=-]+", endpoint):
         raise ValueError("unexpected reference forge route")
     request = Request("https://api.github.com/" + endpoint,
                       headers={"Accept": "application/vnd.github+json", "User-Agent": "SecPal-reference-update"})
@@ -70,7 +76,10 @@ def forge(_gh, endpoint):
     return json.loads(data)
 
 
-def protected_head(product):
+def protected_head(product, source=None):
+    branch = publisher.publisher_branch(product, source)
+    if branch == publisher.HOTFIX_BRANCH:
+        return publisher.hotfix_head(GH)
     record = forge(GH, f"repos/SecPal/{product}/branches/main")
     commit = record["commit"]
     if (record["name"] != "main" or record["protected"] is not True or
@@ -142,6 +151,9 @@ def compatible(repo, release, before, after, database):
     version = data["schema_version"]
     if type(version) is not int or version not in (1, 2):
         raise ValueError("unsupported API compatibility record")
+    if (publisher.publisher_branch("api", after.source) == publisher.HOTFIX_BRANCH
+            and (before.source != publisher.HOTFIX_BASELINE or version != 1)):
+        raise ValueError("API hotfix requires the enrolled schema-free predecessor")
     expected = {"previous_pair": before.pair, "candidate_pair": after.pair}
     database_keys = {"schema", "ledger"}
     extras = {"migration"} if version == 2 else set()
@@ -210,10 +222,11 @@ def lane(repo, latest, target, baseline, posture, progress):
             print(f"reference-update.{target}: already current ({before.source[:12]})", flush=True)
             return
         progress[0] = "publisher"
-        if protected_head(target) != desired.source:
+        if protected_head(target, desired.source) != desired.source:
             print(f"reference-update.{target}: protected selection superseded", flush=True)
             return
-        relationship = forge(GH, f"repos/SecPal/{target}/compare/{before.source}...{desired.source}")
+        origin = publisher.api_ancestry_source(before.source) if target == "api" else before.source
+        relationship = forge(GH, f"repos/SecPal/{target}/compare/{origin}...{desired.source}")
         if relationship["status"] != "ahead":
             raise ValueError("reference candidate does not advance the accepted source")
         if old_children is None:
@@ -267,7 +280,7 @@ def lane(repo, latest, target, baseline, posture, progress):
             if observe(target) != active or not exposure_matches() or (
                     target == "api" and postgres_facts() != database):
                 raise ValueError("reference predecessor, isolation or database changed during staging")
-            if protected_head("deployment") != latest.revision or protected_head(target) != desired.source:
+            if protected_head("deployment") != latest.revision or protected_head(target, desired.source) != desired.source:
                 raise ValueError("protected source advanced before reference activation")
             public_accept(target=target)
             progress[0] = "comparison"
