@@ -587,34 +587,46 @@ class AdapterContract(unittest.TestCase):
             with self.subTest(host_pin=host_pin), self.assertRaises(ValueError):
                 check_host_pin("cx23", host_pin)
 
-    def test_release_writes_a_single_child_under_the_exact_witness(self):
+    def test_release_writes_a_single_receipt_in_the_enrolled_membership(self):
         witness = "00000000-0000-4000-8000-000000000001"
-        child = "00000000-0000-4000-8000-000000000002"
-        units = {}
+        receipt = "00000000-0000-4000-8000-000000000002"
+        name = f"FCOS rollout receipt {NEW.fingerprint}"
+        stored = None
+        selected = False
 
         def request(site, path, status, *, method="GET", data=None):
+            nonlocal selected, stored
             self.assertEqual(site, "https://api.example.test")
-            base = "/v1/organizational-units"
-            if path == base + "/" + witness:
-                self.assertEqual((method, status), ("GET", 200))
-                return json.dumps({"data": {"id": witness, "name": "FCOS lab rollout witness"}})
-            if path == base + "/" + witness + "/descendants":
-                self.assertEqual((method, status), ("GET", 200))
-                return json.dumps({"data": list(units.values())})
+            if path == "/v1/auth/membership-context":
+                self.assertEqual(status, 200)
+                if method == "PUT":
+                    self.assertEqual(data, {"membership_id": witness})
+                    selected = True
+                return json.dumps({"memberships": [{"membership_id": witness, "status": "active",
+                                                     "selected": selected}]})
             if path == "/sanctum/csrf-cookie":
                 self.assertEqual((method, status), ("GET", 204))
                 return ""
-            self.assertEqual((path, method, status), (base, "POST", 201))
-            self.assertEqual(data["parent_id"], witness)
-            self.assertEqual(data["name"], f"FCOS rollout receipt {NEW.fingerprint}")
-            self.assertEqual(data["type"], "company")
-            self.assertFalse(units, "repeated acceptance must not create another child")
-            units[child] = {"id": child, "name": data["name"], "type": data["type"]}
-            return json.dumps({"data": units[child]})
+            self.assertTrue(selected, "the exact enrolled membership must own the write")
+            collection = "/v1/customers"
+            if path.startswith(collection + "?"):
+                self.assertEqual((method, status), ("GET", 200))
+                return json.dumps({"data": [stored] if stored is not None else []})
+            if path == collection + "/" + receipt:
+                self.assertEqual((method, status), ("GET", 200))
+                return json.dumps({"data": stored})
+            self.assertEqual((path, method, status), (collection, "POST", 201))
+            self.assertEqual(data["name"], name)
+            self.assertIsNone(stored, "repeated acceptance must keep the original receipt")
+            stored = {"id": receipt, "name": name}
+            return json.dumps({"data": stored})
 
         for _ in range(2):
             release_witness(request, "https://api.example.test", witness, NEW.fingerprint)
-        self.assertEqual(len(units), 1)
+        self.assertEqual(stored, {"id": receipt, "name": name})
+
+        with self.assertRaisesRegex(ValueError, "enrolled synthetic membership"):
+            release_witness(request, "https://api.example.test", receipt, NEW.fingerprint)
 
     def test_prepare_only_sends_bounded_publisher_evidence(self):
         proof = ({"linux/amd64": DIGEST}, b"index", b"bundle")

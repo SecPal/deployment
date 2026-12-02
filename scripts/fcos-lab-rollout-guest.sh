@@ -404,7 +404,9 @@ health() {
         runtime systemctl --user is-active --quiet "$slot-gateway.socket" &&
         ! runtime systemctl --user is-active --quiet "$slot-migrate.service" &&
         [[ $(sql 'SELECT system_identifier FROM pg_control_system()') == "$(cat "$store/cluster-id")" ]] &&
-        [[ $(sql "SELECT count(*) FROM organizational_units WHERE id='$witness' AND name='FCOS lab rollout witness'") == 1 ]] &&
+        [[ $(sql "SELECT count(*) FROM tenant_memberships AS m JOIN tenants AS t ON t.id=m.tenant_id
+            WHERE m.id='$witness' AND m.user_id IS NOT NULL AND m.state='active' AND NOT m.is_suspended
+            AND t.name='SecPal development tenant'") == 1 ]] &&
         [[ $(sql 'SHOW ssl; SHOW password_encryption;') == $'on\nscram-sha-256' ]] || return 1
     singleton_roles || return 1
     general=$(worker_hostname general) && hash_chain=$(worker_hostname hash-chain) &&
