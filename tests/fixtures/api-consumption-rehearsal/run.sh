@@ -95,8 +95,10 @@ install -m 0400 -o 999 -g 999 "$storage/postgres-password" "$storage/postgresql/
 PRIVATE
 kek_id=$(cat /proc/sys/kernel/random/uuid)
 kek_hash=$(podman unshare sha256sum "$storage/api/tenant-kek" | cut -d ' ' -f 1)
-awk '/^cat > "\$storage\/pg_hba.separated" <<.HBA./ {emit=1; next} /^HBA$/ {emit=0} emit' "$repo/scripts/fcos-poc-db-roles.sh" |
-  podman unshare install -m 0400 -o 999 -g 999 /dev/stdin "$storage/postgresql/pg_hba.conf"
+awk '/^cat > "\$storage\/pg_hba.separated" <<.HBA./ {emit=1; next} /^HBA$/ {emit=0} emit' "$repo/scripts/fcos-poc-db-roles.sh" \
+  > "$result/pg_hba.conf"
+test -s "$result/pg_hba.conf"
+podman unshare install -m 0400 -o 999 -g 999 "$result/pg_hba.conf" "$storage/postgresql/pg_hba.conf"
 sql() {
   podman exec -i "$db" psql -X -qAt -w -v ON_ERROR_STOP=1 -U secpal_fixture_admin -d secpal "$@"
 }
