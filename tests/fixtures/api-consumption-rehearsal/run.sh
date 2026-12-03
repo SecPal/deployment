@@ -43,10 +43,13 @@ volumes=()
 network=
 clean() {
   local name
-  for name in "$prefix-http" "$prefix-fpm" "$prefix-general" "$prefix-hash-chain" "$prefix-scheduler" "$db" "$prefix-network-anchor"; do
+  for name in "$prefix-http" "$prefix-fpm" "$prefix-general" "$prefix-hash-chain" "$prefix-scheduler" "$db"; do
     if podman container exists "$name"; then podman rm -f -v "$name" >/dev/null; fi
   done
-  if [[ -n $network ]]; then podman network rm "$prefix" >/dev/null; fi
+  if [[ -n $network && ${RUNNER_ENVIRONMENT:-} != github-hosted ]]; then
+    podman rm -f --ignore "$prefix-network-anchor" >/dev/null
+    podman network rm "$prefix" >/dev/null
+  fi
   for name in "${volumes[@]}"; do podman volume rm "$name" >/dev/null; done
 }
 trap clean EXIT
@@ -63,9 +66,10 @@ done
 podman network create --internal --label "io.secpal.migration.rehearsal=$prefix" "$prefix" >/dev/null
 network=$prefix
 base=(--pull=never --http-proxy=false --label "io.secpal.migration.rehearsal=$prefix")
-# Keep the fixture network namespace alive while the source and restore swap.
-podman run -d "${base[@]}" --network "$network" --name "$prefix-network-anchor" \
-  --entrypoint /usr/bin/sleep "$postgres" infinity >/dev/null
+# Keep the internal network namespace alive through the source and restore swap.
+# The hosted VM releases the network after the time-limited holder exits.
+podman run -d --rm "${base[@]}" --network "$network" --name "$prefix-network-anchor" \
+  --entrypoint /usr/bin/sleep "$postgres" 600 >/dev/null
 mounts=(
   -v "$prefix-secrets:/run/secpal-secrets"
   -v "$prefix-private:/mnt/secpal-private-storage"
