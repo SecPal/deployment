@@ -18,9 +18,8 @@ SELinux Enforcing, rootless Podman, systemd-user and native Quadlet on that
 specific platform. The original source and recovery boundaries are linked from
 [Retained Rocky cloud recovery](../rocky-cloud-qualification.md).
 
-Host-facts schema version 2 supersedes the historical version 1 Debian fact
-shape without rewriting old evidence. The checked-in positive host documents
-are marked `evidence_class: synthetic`. They prove parser and admission
+The checked-in host-fact documents use schema version 2 and
+`evidence_class: synthetic`. They prove parser and admission
 behavior only. `scripts/validate-production-contract.py` accepts only that
 fixture-validation role; a caller-selected `evidence_class: rocky-native`
 cannot establish native trust. Native acceptance instead requires the bounded

@@ -16,6 +16,6 @@ classifications:
     reviewed-on: "2026-10-15"
   - directory: infra/ci-cloud/gcp-rocky
     ecosystem: opentofu
-    reason: Active Rocky qualification uses pinned OpenTofu and this module's provider lock.
+    reason: Exact-state Rocky recovery uses pinned OpenTofu and this module's provider lock.
     reviewed-by: "@aroviqen"
     reviewed-on: "2026-10-15"

@@ -88,28 +88,14 @@ the fragment contains no public listener, TLS material or routing decision.
 
 ## Validation and qualification
 
-The native backend observer and effective-policy tests cover the fixed-loopback
-contract above. The [reference-host evidence](https://github.com/SecPal/deployment/issues/248)
-is scoped to its original hosts and source. The
-[GCP backend qualification](https://github.com/SecPal/deployment/issues/294)
-was closed as not planned after dispatch was retired.
-[Retained cloud recovery](rocky-cloud-qualification.md)
-
-Focused repository evidence:
+Run the repository contracts and the isolated network and native lifecycle checks:
 
 ```bash
 python3 tests/product-backend-contract.py
 python3 tests/production-state-contract.py
 python3 tests/product-backend-network.py
 python3 tests/product-backend-quadlet-lifecycle.py
-python3 tests/product-backend-qualification.py
-python3 scripts/validate-product-backend-qualification.py
 ```
-
-The qualification regression exercises the real production renderer, closed
-source manifest, HTTP fixture installation and bounded cleanup both before and
-after application-network retirement. Metadata tests independently reconstruct
-the historical source closure for both Rocky profiles.
 
 The namespace test applies the actual nftables policy in a disposable user and
 network namespace. It exercises intended and unrelated UIDs, exact loopback
@@ -121,13 +107,7 @@ already staged, native Quadlet and a rootless user manager. It derives the
 same publications and role/network model from the production renderer. Its
 isolated HTTP-only profile supplies synthetic API initialization and frontend
 public runtime configuration; it supplies no database or private storage.
-Both HTTP fixture roles use only the existing internal edge bridge. The shared
-fixture projection removes production API database networking, including its
-obsolete application-bridge membership. Qualification authenticates the exact
-API/frontend units and edge network; it neither transports nor requires
-`secpal-application.network`. Production PostgreSQL connectivity and retirement
-of that artifact remain #81's responsibility. The source closure works before
-and after that retirement without an optional-file or compatibility path.
+Both HTTP fixture roles use only the existing internal edge bridge.
 It samples host HTTP readiness directly, independently of application-state
 health supervision, over three start/stop recreations. It rejects runtime
 environment overrides, forces local Podman observation and cleanup, and clears

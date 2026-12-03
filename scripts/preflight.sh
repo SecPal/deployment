@@ -85,8 +85,6 @@ python3 tests/ci-cloud-contract.py
 python3 tests/opentofu-reconciliation.py
 python3 tests/opentofu-delivery.py
 python3 tests/ci-cloud-rocky-control.py
-python3 tests/ci-cloud-rocky-readiness.py
-python3 tests/ci-cloud-rocky-runtime-user-readiness.py
 python3 tests/ci-cloud-rocky-replay-witness.py
 python3 tests/ci-cloud-rocky-target-diagnostics.py
 python3 tests/selinux-isolation-contract.py
@@ -118,7 +116,6 @@ python3 tests/direct-viewer-tls-contract.py
 php -l tests/haproxy-direct-api.php
 python3 scripts/validate-haproxy-reference.py
 python3 scripts/validate-haproxy-direct-reference.py
-python3 tests/product-backend-qualification.py
 python3 tests/production-postgres-retirement.py
 python3 tests/cloudfront-origin-prefix-lkg.py
 python3 tests/host-firewall-contract.py
@@ -141,7 +138,6 @@ bash tests/workflow-action-pin-contract.sh
 python3 scripts/validate-ci-cloud.py
 scripts/validate-rocky-evidence-architecture.py
 scripts/validate-postgresql-qualification.py
-scripts/validate-product-backend-qualification.py
 
 mapfile -d '' markdown_files < <(find . \( -path ./.git -o -path ./.context -o -name .terraform -o -path ./node_modules -o -path ./playwright-report -o -path ./test-results \) -prune -o -type f -name '*.md' -print0 | sort -z)
 markdownlint --config .markdownlint.json "${markdown_files[@]}"

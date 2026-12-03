@@ -25,16 +25,9 @@ version **3.0.5**, release **6.el10_2.2**, with source RPM
 repository. `haproxy_supply_contract.py` owns exact RPM and executable SHA-256
 identities for x86_64 and aarch64. Inventory names remain amd64 and arm64.
 
-Both official architecture RPMs were retrieved and independently verified with
-`rpm -Kv`: Rocky key `6fedfc85` signature, header and payload digests passed.
-Their extracted executables both declare `+SYSTEMD`, `+THREAD`, `+OPENSSL` and
-`+PCRE2`. The common build options include `USE_SYSTEMD=1` and
-`USE_OPENSSL=1`. Actual amd64 and arm64 installed packages' `haproxy -vv` additionally prove
-native execution, HTTP/1 and HTTP/2 multiplexers, systemd support and the same
-feature list. Shared configuration uses HTTP checks, HTX parsing, ACLs, prefix
-header deletion, UUID request IDs, bounded transaction variables and
-master-worker reload. Compiled Lua/SPOE support is **not configured**; there is
-no plugin, script, resolver, map mutation or administrative runtime socket.
+The admitted package provides systemd, threads, OpenSSL and PCRE2. The
+configuration uses HTTP checks, HTX parsing, ACLs, prefix header deletion,
+UUID request IDs, bounded transaction variables and master-worker reload.
 
 Supply references:
 
@@ -53,12 +46,6 @@ Until that change is accepted, the installed helper rejects another package
 build or executable digest. Upstream version text alone is insufficient: Rocky
 backports fixes in the release. Never replace the Rocky package with an ad hoc
 source build to bypass supply admission.
-
-Both architectures have independently verified signed package supply and
-compiled features. Installed systemd/SELinux and HAProxy behavior were also
-executed separately on genuine x86_64 and aarch64 Rocky reference hosts; see
-the bounded evidence below. These executions qualify only the tested systems
-and outcomes, rather than every host on either architecture.
 
 ## Routing and typed composition seams
 

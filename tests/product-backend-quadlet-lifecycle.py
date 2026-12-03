@@ -23,9 +23,41 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-sys.path.insert(0, str(ROOT / "scripts/ci-cloud"))
 from product_backend_contract import BACKENDS
-from product_backend_qualification_contract import FIXTURE_NETWORKS, fixture_unit
+
+FIXTURE_NETWORKS = ("edge",)
+
+
+def fixture_unit(source, role):
+    """Transport-only adaptation of accepted product units, never caller data.
+
+    Publication, image and rootless hardening remain production-owned. The
+    HTTP-only fixture preserves each role's production network and publisher.
+    Its synthetic API response grants no PostgreSQL or product-readiness claim.
+    """
+    if (role not in BACKENDS or [line for line in source.splitlines() if line.startswith('PublishPort=')]
+            != [BACKENDS[role].publication]):
+        raise ValueError('reviewed product publication')
+    networks = [line for line in source.splitlines() if line.startswith('Network=')]
+    if (any(line in ('Network=host', 'Network=host:') for line in networks)
+            or role == 'frontend' and (networks != ['Network=secpal-edge.network']
+                                       or any(line.startswith('AddHost=') for line in source.splitlines()))):
+        raise ValueError('reviewed product network authority')
+    lines = [line for line in source.splitlines() if not line.startswith((
+        'Requires=', 'After=', 'PartOf=', 'ExecStartPre=', 'Environment=',
+        'Mount=type=bind,', 'Volume=secpal-fpm.volume:', 'Health', 'Notify=', 'LogDriver=', 'LogOpt='))]
+    lines = [line.replace('secpal-', 'secpal-backend101-') for line in lines]
+    lines.insert(lines.index('Pull=never'), 'Notify=conmon')
+    lines.insert(lines.index('Pull=never'), 'LogDriver=none')
+    lines.insert(lines.index('[Service]') + 1,
+                 'ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/secpal/product-backend-policy --check')
+    if role == 'api':
+        lines.insert(lines.index('Pull=never'),
+                     'Volume=/etc/containers/secpal-backend101-api.conf:/etc/nginx/nginx.conf:ro,Z')
+    environment = [] if role == 'api' else ['SECPAL_API_URL=https://api.secpal.example.invalid']
+    for value in environment:
+        lines.insert(lines.index('Pull=never'), 'Environment=' + value)
+    return '\n'.join(lines) + '\n'
 
 
 def command(operation: str, arguments: list[str], *, environment=None, accepted=(0,)) -> str:
@@ -77,7 +109,7 @@ def main() -> None:
         for name, content in production.items():
             if name not in {"secpal-api.container", "secpal-frontend.container", "secpal-edge.network"}:
                 continue
-            # Share the qualification's HTTP-only role/network projection.
+            # Preserve publication and isolate the HTTP-only fixture.
             if name.endswith(".container"):
                 role = "frontend" if "frontend" in name else "api"
                 content = fixture_unit(content, role).replace("secpal-backend101-", "secpal-")
