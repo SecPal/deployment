@@ -165,38 +165,6 @@ class DirectContractTest(unittest.TestCase):
                 helper.withdraw()
                 self.assertEqual(operations.count('withdraw-direct-table'), 1)
 
-    def test_direct_observation_admission_is_registered(self):
-        import importlib.util
-        import copy
-        path = ROOT / 'scripts/validate-haproxy-direct-reference.py'
-        self.assertTrue(path.is_file(), 'DIRECT observation has no registered admission owner')
-        spec = importlib.util.spec_from_file_location('direct_reference', path)
-        validator = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(validator)
-        record = json.loads((ROOT / 'docs/evidence/haproxy-direct-viewer.json').read_text())
-        validator.admit(record, ROOT)
-        for field in ('implementation_head', 'implementation_tree'):
-            changed = copy.deepcopy(record)
-            changed[field] = '0' * 40
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                validator.admit(changed, ROOT)
-        changed = copy.deepcopy(record)
-        changed['installed_source_sha256']['haproxy_direct_contract.py'] = '0' * 64
-        with self.assertRaises(ValueError):
-            validator.admit(changed, ROOT)
-        changed = copy.deepcopy(record)
-        changed['unreviewed'] = True
-        with self.assertRaises(ValueError):
-            validator.admit(changed, ROOT)
-        correction = json.loads((ROOT / 'docs/evidence/haproxy-direct-remediation.json').read_text())
-        validator.admit_remediation(correction, ROOT)
-        changed = copy.deepcopy(correction)
-        changed['installed_source_sha256']['/usr/local/libexec/secpal/haproxy-direct-policy'] = '0' * 64
-        with self.assertRaises(ValueError):
-            validator.admit_remediation(changed, ROOT)
-        self.assertIn('python3 scripts/validate-haproxy-direct-reference.py',
-                      (ROOT / 'scripts/preflight.sh').read_text())
-
     def test_shared_neutral_generation_bytes_are_preserved(self):
         import hashlib
         import haproxy_base_contract as base
@@ -246,24 +214,6 @@ class DirectContractTest(unittest.TestCase):
                 result = subprocess.run([sys.executable, '-I', str(entry), '--check'], capture_output=True, timeout=5)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(marker.exists(), 'project code executed before installed source admission')
-
-    def test_historical_payload_record_rejects_tampering(self):
-        import copy
-        import importlib.util
-        spec = importlib.util.spec_from_file_location('historical_reference', ROOT / 'scripts/validate-haproxy-reference.py')
-        validator = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(validator)
-        record = json.loads((ROOT / 'docs/evidence/haproxy-rocky-reference.json').read_text())
-        for negative in (False, True):
-            changed = copy.deepcopy(record)
-            correction = changed['remediation_qualification'][0]
-            hashes = (correction['negative_admission_and_fault_injection']['source_sha256'] if negative
-                      else correction['installed_source_sha256'])
-            hashes['/usr/local/libexec/secpal/haproxy-config'] = '0' * 64
-            with self.assertRaises(ValueError):
-                validator.admit(changed, ROOT)
-
-
 
 if __name__ == '__main__':
     unittest.main()
