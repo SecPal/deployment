@@ -14,14 +14,14 @@ from types import MappingProxyType
 from typing import Mapping
 
 
-API_DIGEST = "sha256:d801509d2c7cb4d5ab78314484560b19261548395c71361cf1d7f3edcaf6ec69"
+API_DIGEST = "sha256:9bb6663c82674aac2bcebfc3a1ab22add7e99d58e9acd548a28a20f20e7143ba"
 API_IMAGE = "ghcr.io/secpal/api@" + API_DIGEST
-API_SOURCE_COMMIT = "73bc8d6f46170a772e533ee615075b4f16574045"
-PHP_FPM_DIGEST = "sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e"
+API_SOURCE_COMMIT = "eedacc0fc66a4bd59ded0fc8b71b8e9490c2c946"
+PHP_FPM_DIGEST = "sha256:1f65a65d07831d44cbf777edc21189cde04c61a62cbbe9037c62bf965bbdc6a5"
 PHP_FPM_IMAGE = "ghcr.io/secpal/api@" + PHP_FPM_DIGEST
-API_PAIR_DIGEST = "sha256:e278d615aecdbc37e03af74fe6f7ca862989403fe075edea1edbcdc2e8316ef6"
+API_PAIR_DIGEST = "sha256:9afce6dbd3bbefcf13168f8668a79a5f9656242c7abf0e0eb33bc84c05f84e44"
 API_PAIR_IMAGE = "ghcr.io/secpal/api@" + API_PAIR_DIGEST
-API_VEX_EXPIRES_AT = "2026-12-02T12:00:00Z"
+API_VEX_EXPIRES_AT = "2026-12-04T18:00:00Z"
 FPM_SOCKET_VOLUME = "secpal-fpm"
 FPM_SOCKET_DIRECTORY = "/run/secpal-fpm"
 FPM_START_COMMAND = "chmod 0700 /run/secpal-fpm && exec php-fpm --nodaemonize"
