@@ -72,7 +72,7 @@ def validate_evidence(root: Path) -> None:
             (
                 runtime["FRONTEND_IMAGE"],
                 runtime["FRONTEND_SOURCE_COMMIT"],
-                "Publisher run: `42809674397` (attempt `1`)",
+                "Publisher run: `46871172533` (attempt `1`)",
                 "](api-image-consumption.md)",
             ),
         ),
@@ -160,7 +160,7 @@ class ImageConsumptionEvidenceContract(unittest.TestCase):
     def test_publisher_evidence_drift_is_rejected(self) -> None:
         self.assert_drift_rejected(
             "docs/frontend-image-consumption.md",
-            "Publisher run: `42809674397` (attempt `1`)",
+            "Publisher run: `46871172533` (attempt `1`)",
             "Publisher run: `42809674398` (attempt `1`)",
         )
 

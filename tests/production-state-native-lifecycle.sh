@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(git rev-parse --show-toplevel)"
-FRONTEND_IMAGE='ghcr.io/secpal/frontend@sha256:d893b3b5fc3861485f56460e85ba29e7e221cda0a729a192d3749c4c85a7342f'
+FRONTEND_IMAGE=$(PYTHONPATH="$ROOT_DIR/scripts" python3 -c 'from integration_runtime_contract import FRONTEND_IMAGE; print(FRONTEND_IMAGE)')
 GENERATOR=/usr/lib/systemd/user-generators/podman-user-generator
 
 native_unavailable() {

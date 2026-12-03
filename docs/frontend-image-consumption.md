@@ -22,18 +22,25 @@ The current Quadlet fixture uses the Nginx and PHP-FPM pair recorded in
 
 The source deployment and disposable integration contract now select:
 
-- Image: `ghcr.io/secpal/frontend@sha256:d893b3b5fc3861485f56460e85ba29e7e221cda0a729a192d3749c4c85a7342f`.
-- Source: `d1c5b82f9f07ce4fb6bdac2054eeaa70149e2e38`.
-- Publisher run: `42809674397` (attempt `1`), workflow
+- Image: `ghcr.io/secpal/frontend@sha256:6954ee63a157b15d36c64ba6e6b679ae5afed476c9f4325e8430338c049234b9`.
+- Source: `f120d994fd2546486f9bee16557f752c2c841b0b`.
+- Publisher run: `46871172533` (attempt `1`), workflow
   `SecPal/frontend/.github/workflows/publish-container.yml` on protected main,
   GitHub-hosted runners only.
-- Accepted build evidence: `ghcr.io/secpal/frontend@sha256:27cc637c5fc799d237ea640da0fdf27aa86021025ad648aeed3399b911bb1e34`.
+- Accepted build evidence: `ghcr.io/secpal/frontend@sha256:14a71b09e4071b0f95803627a6d774f28a3a43fe33882c42a0983627606a764f`.
 
 The existing OCI/attestation fetcher independently verifies this exact index and
 source before staging. The frontend release monitor re-evaluates the signed
 publisher's authoritative Syft SPDX with Grype and each exact native subject with
 Trivy through SecPal/.github#636. Scanner failures or stale databases cannot
 qualify deployment.
+
+For an update review, `scripts/fetch-oci-attestation.py` authenticates the
+index, publisher and native manifest bindings. The central
+`component-update-v1` comparison admits the signed subjects with equivalent
+current scanner inputs. Record the comparison and its exact native scan links
+with the change in Deployment #93. The disposable integration workflow checks
+the application and API companion on both native architectures.
 
 These pins describe source acceptance. The
 [public reference publisher](public-reference-updates.md) and

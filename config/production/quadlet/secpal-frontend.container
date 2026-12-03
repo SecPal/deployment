@@ -10,7 +10,7 @@ StartLimitIntervalSec=60
 StartLimitBurst=3
 [Container]
 ContainerName=secpal-frontend
-Image=ghcr.io/secpal/frontend@sha256:d893b3b5fc3861485f56460e85ba29e7e221cda0a729a192d3749c4c85a7342f
+Image=ghcr.io/secpal/frontend@sha256:6954ee63a157b15d36c64ba6e6b679ae5afed476c9f4325e8430338c049234b9
 Pull=never
 User=101
 Group=101
