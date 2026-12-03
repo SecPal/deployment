@@ -7,8 +7,9 @@ SPDX-License-Identifier: CC0-1.0
 
 ## Purpose
 
-The production inventory records provider-neutral operator inputs for one
-future SecPal reference host. Its canonical schema is
+The inventory records provider-neutral operator inputs for the portable
+single-host installation contract. The [deployment roadmap](../roadmap.md)
+covers the Fedora CoreOS Managed reference. The inventory schema is
 [`schemas/production-inventory.schema.json`](../../schemas/production-inventory.schema.json),
 while supplied observations use the separate closed
 [`schemas/production-host-facts.schema.json`](../../schemas/production-host-facts.schema.json)
@@ -18,13 +19,10 @@ mechanism.
 
 ## Versioning and migration
 
-Inventory and host-fact schema version 1 are selected by the exact integer
-`schema_version: 1`. Unknown schema versions fail closed. Consumers do not
-coerce old values, ignore new fields, or silently accept a future version. Any
-incompatible schema change requires a reviewed contract change, positive and
-negative fixtures, and reviewed migration notes that state how an operator
-moves an inventory between versions. D.1 provides no implicit inventory
-migration.
+The inventory uses `schema_version: 1` and supplied host facts use
+`schema_version: 2`. Both values must be integers. Validation rejects unknown
+versions and fields. Incompatible changes require a reviewed schema change,
+fixtures and explicit migration instructions.
 
 Duplicate YAML mapping keys are malformed input and fail before schema
 validation. A later duplicate cannot replace an unsupported schema version or
@@ -74,13 +72,9 @@ attestation verification, or fail-closed ordering.
 
 `hostname`, `architecture`, `public_address`, and `private_addresses` are
 asserted facts that later collection must match. Architecture is exactly
-`amd64` or `arm64`. The closed host-fact document separately requires Debian
-13/trixie identity, authenticated Debian archive provenance, the exact
-codename-pinned release-suite set, the security-update and reboot policy, and
-Debian Stable/Security kernel provenance. These observations must be collected
-from effective OS, APT, package, kernel, and update-policy state; a self-selected
-distribution label is insufficient. The kernel package architecture must equal
-the admitted host architecture. Public addresses must be globally
+`amd64` or `arm64`. The supplied fact document uses the
+[host contract](production-host.md) for OS identity, package and kernel
+provenance, SELinux and update policy. Public addresses must be globally
 routable. Reserved documentation addresses are permitted only by the explicit
 `--synthetic` fixture mode; normal validation rejects them. Multicast,
 IANA-reserved IPv6 space, deprecated IPv6 site-local ranges, and scoped IPv6
@@ -108,7 +102,7 @@ values are strict YAML integers, are bounded, and cannot reuse known SecPal
 runtime IDs. Integral floating-point spellings are not coerced for UID/GID,
 path ownership, decision-issue, or resource fields. The account never carries
 a credential in inventory. `root` is forbidden as an account name; known
-privileged or sensitive Debian and runtime primary-group names are also
+privileged or sensitive host and runtime primary-group names are also
 forbidden. Host
 facts must report no supplementary group membership.
 Supplied host facts report the effective UID, primary GID, and supplementary
@@ -135,13 +129,12 @@ outside the rootless inventory and subordinate-ID mapping. Valkey is absent.
 ### Rootless runtime host facts
 
 Runtime policy is reviewed schema, not an inventory escape hatch. Host facts
-must prove Podman `>=5.4.2,<6.0.0`, rootless ownership by the selected account,
-authenticated Debian installed-package provenance and an allowed installed
-suite for every runtime package, effective mapping helpers, and `crun` as both
-the installed and Podman-selected OCI runtime,
-Netavark/Aardvark DNS, pasta, uidmap, a boot-capable systemd user manager with
-linger, a local owner-only runtime directory and runroot, Quadlet, and local
-overlay storage. The effective Quadlet search list contains only the reviewed
+must satisfy the [host runtime contract](production-host.md#package-provenance-and-updates)
+for package provenance and version. The selected account owns the rootless
+runtime, uses effective mapping helpers and selects `crun` as its OCI runtime. Host facts
+also cover Netavark/Aardvark DNS, pasta, uidmap, a boot-capable systemd user
+manager with linger, an owner-only runtime directory and runroot, Quadlet and
+local overlay storage. The effective Quadlet search list contains only the reviewed
 administrator path; its configuration is not account-writable and its complete
 definition tree contains no symlinks. The definition directory and the
 root-controlled service-account home use one shared path-access fact model;
@@ -272,12 +265,12 @@ Validation consists of:
 3. cross-field rules for origins, paths, ownership, addresses, and fixed
    resource floors; and
 4. comparison with synthetic host facts for OS, architecture, effective
-   service identity and privilege state, root SSH policy, Debian release,
+   service identity and privilege state, root SSH policy, OS identity,
    update and kernel package provenance, cgroup, Podman package provenance,
    subuid/subgid, systemd user/linger, Quadlet ownership, runtime/API and
    registry policy, clock, tools, filesystem ownership, modes, effective
-   service-account access, trusted ancestry and writable mounts, AppArmor
-   enforcing-profile evidence, resources, and storage headroom. Every supplied
+   service-account access, trusted ancestry and writable mounts, SELinux,
+   resources, and storage headroom. Every supplied
    path-access value is the collector-resolved canonical path and must exactly
    equal its contract spelling, proving that no represented path component
    traverses a symlink. Runtime secret materialization is additionally enforced
@@ -299,8 +292,7 @@ is a non-production `amd64` example. Positive fixtures cover both supported
 architectures under `tests/fixtures/production-inventory/`. Host prerequisites
 are represented only by synthetic YAML under
 `tests/fixtures/production-host/`; negative mutation descriptors exercise
-architecture, disk, clock, Debian release/suite/update lifecycle, kernel
-provenance, cgroup, Podman provenance/version, rootful operation, subordinate
+architecture, disk, clock, OS and update policy, kernel provenance, cgroup, Podman provenance/version, rootful operation, subordinate
 mapping, Quadlet/user-manager, API exposure, registry rewrite, graphroot, and
 auto-update failures.
 

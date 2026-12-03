@@ -69,8 +69,6 @@ required_files=(
   schemas/rocky-cloud-discovery-evidence.schema.json
   schemas/rocky-cloud-preparation-evidence.schema.json
   schemas/rocky-cloud-qualification-evidence.schema.json
-  schemas/rocky-cloud-qualification-readiness-failure.schema.json
-  schemas/rocky-cloud-qualification-readiness.schema.json
   schemas/rocky-cloud-target-qualification-failure.schema.json
   config/ci-cloud/gcp-rocky-10-2-arm64.json
   config/ci-cloud/gcp-rocky-10-2-x86-64.json
@@ -102,9 +100,7 @@ required_files=(
   scripts/ci-cloud/allocate-rocky-subids.py
   scripts/ci-cloud/collect-rocky-preparation.py
   scripts/ci-cloud/prepare-rocky-host.sh
-  scripts/ci-cloud/publish-rocky-qualification-readiness.py
   scripts/ci-cloud/rocky-control.py
-  scripts/ci-cloud/wait-rocky-qualification-readiness.py
   scripts/ci-cloud/run-rocky-target-qualification.sh
   scripts/qualify-production-host.sh
   scripts/quadlet_authority_contract.py
@@ -143,7 +139,6 @@ required_files=(
   tests/ci-cloud-rocky-target-diagnostics.py
   tests/selinux-isolation-contract.py
   tests/production-host-signal-contract.sh
-  tests/ci-cloud-rocky-readiness.py
   tests/ci-cloud-janitor.py
   tests/ci-cloud-quadlet-fixture.py
   tests/ci-cloud-target-diagnostic.py
