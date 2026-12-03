@@ -83,7 +83,10 @@ verify_postgres_tls_profiles() {
   local persistent="$TEMP_DIR/persistent-tls"
   local disposable="$TEMP_DIR/disposable-tls"
   local name
-  run_initializer "$disposable"
+  (
+    unset SECPAL_POSTGRES_TLS_PROFILE
+    run_initializer "$disposable"
+  )
   SECPAL_POSTGRES_TLS_PROFILE=persistent-lab run_initializer "$persistent"
   openssl x509 -in "$persistent/postgresql/server.crt" -noout -checkend $((364 * 86400))
   if openssl x509 -in "$disposable/postgresql/server.crt" -noout -checkend $((3 * 86400)); then
