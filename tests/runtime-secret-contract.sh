@@ -79,6 +79,25 @@ run_initializer() {
     bash "$ROOT_DIR/scripts/init-local-secrets.sh"
 }
 
+verify_postgres_tls_profiles() {
+  local persistent="$TEMP_DIR/persistent-tls"
+  local disposable="$TEMP_DIR/disposable-tls"
+  local name
+  run_initializer "$disposable"
+  SECPAL_POSTGRES_TLS_PROFILE=persistent-lab run_initializer "$persistent"
+  openssl x509 -in "$persistent/postgresql/server.crt" -noout -checkend $((364 * 86400))
+  if openssl x509 -in "$disposable/postgresql/server.crt" -noout -checkend $((3 * 86400)); then
+    fail "disposable TLS profile unexpectedly extended certificate validity"
+  fi
+  for name in db.secpal.internal postgres; do
+    openssl verify -purpose sslserver -verify_hostname "$name" \
+      -CAfile "$persistent/database/postgres-ca.crt" "$persistent/postgresql/server.crt"
+  done
+  cp "$persistent/postgresql/server.crt" "$TEMP_DIR/persistent-before.pem"
+  SECPAL_POSTGRES_TLS_PROFILE=persistent-lab run_initializer "$persistent"
+  cmp "$TEMP_DIR/persistent-before.pem" "$persistent/postgresql/server.crt"
+}
+
 install -d -m 0700 "$FAKE_BIN"
 printf '%s\n' '#!/bin/sh' \
   "if [ \"\${1:-}\" = \"-u\" ]; then printf '0\\n'; else exec /usr/bin/id \"\$@\"; fi" \
@@ -110,6 +129,7 @@ elif grep -Fq '/var/lib/postgresql/data' "$layout_install_log" 2>/dev/null; then
   fail "the secret initializer fell back to the obsolete PostgreSQL data layout"
 fi
 rm "$FAKE_BIN/install"
+verify_postgres_tls_profiles
 
 expect_failure "a relative private-storage directory" \
   run_initializer "$TEMP_DIR/relative-private-secrets" "$CURRENT_UID" "relative-private-root"

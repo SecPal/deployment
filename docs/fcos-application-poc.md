@@ -14,6 +14,11 @@ with private HTTPS and persistent rootless volumes. The fixture is synthetic.
 Use the normal Host Enrollment, Workload Activation and recovery contracts
 for deployments with customer data.
 
+The FCOS stack renderer and attended Fresh/Seed select the persistent Lab
+PostgreSQL certificate profile. Initial certificates are valid for 365 days.
+Disposable integration and restore fixtures keep their short-lived profile.
+Re-running initialization preserves existing key and trust material.
+
 ## Upstream release candidates
 
 The **FCOS Lab Release Discovery** workflow on protected main compares SecPal
