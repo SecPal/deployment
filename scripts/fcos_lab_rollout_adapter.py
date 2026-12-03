@@ -1013,7 +1013,7 @@ def admission_governance():
     return governance
 
 
-def compare_component_risk(previous, candidate, *, observed_at):
+def component_policy():
     governance = admission_governance()
     spec = importlib.util.spec_from_file_location(
         "secpal_component_policy", governance / "scripts/secpal-vulnerability-policy.py",
@@ -1022,6 +1022,22 @@ def compare_component_risk(previous, candidate, *, observed_at):
     spec.loader.exec_module(module)
     policy = module.load_policy(governance / "policies/vulnerability-triage-v1.json")
     reviewed = [module.load_reviewed_vex(path) for path in sorted((governance / "reviewed-vex").glob("*.json"))]
+    return module, policy, reviewed
+
+
+def historical_component_policy(qualification, keys):
+    """Re-evaluate the exact signed historical inputs at their original evaluation time."""
+    module, policy, reviewed = component_policy()
+    result = {}
+    for role, platform in keys:
+        path = qualification / role / platform.removeprefix("linux/") / "evaluation.json"
+        evaluation = json.loads(path.read_bytes())
+        result[role, platform] = module.evaluate(evaluation, policy, reviewed_vex=reviewed)
+    return result
+
+
+def compare_component_risk(previous, candidate, *, observed_at):
+    module, policy, reviewed = component_policy()
     return module.compare_component_risk(previous, candidate, policy, observed_at=observed_at, reviewed_vex=reviewed)
 
 

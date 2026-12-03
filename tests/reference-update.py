@@ -5,6 +5,7 @@
 """Contract for the bounded public reference transaction."""
 import hashlib
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from subprocess import CalledProcessError
 import sys
@@ -15,11 +16,57 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from reference_update import Pin, compatible, forge, planned_change, validate_enrollment
+from reference_update import (Pin, api_qualification_path, compatible, forge, planned_change,
+                              qualify_api_rollback, retain_api_qualification, validate_enrollment)
 from reference_runtime import Container, apply, lanepaths, render_api_release, render_pin, source_offer
 
 
 class ReferenceContract(unittest.TestCase):
+    def test_retains_immutable_publisher_material_before_the_actions_archive_expires(self):
+        work = SimpleNamespace(pair="sha256:" + "d" * 64)
+        with TemporaryDirectory() as name:
+            root = Path(name)
+            qualification = root / "publisher" / "qualification"
+            qualification.mkdir(parents=True)
+            receipt = qualification / "unpublished-runtime-pair.json"
+            receipt.write_text("original signed input")
+            with patch("reference_update.STATE", root):
+                retain_api_qualification(work, qualification.parent)
+                receipt.write_text("different later content")
+                retain_api_qualification(work, qualification.parent)
+                retained = api_qualification_path(work) / "qualification" / receipt.name
+                self.assertEqual(retained.read_text(), "original signed input")
+
+    def test_expired_api_rollback_requires_fresh_unchanged_predecessor_evidence(self):
+        now = datetime(2026, 12, 3, 10, tzinfo=timezone.utc)
+        before = SimpleNamespace(expires="2026-12-03T07:01:58Z")
+        key = ("php-fpm", "linux/amd64")
+        finding = {"identity": {"vulnerability": "CVE-2026-119170"},
+                   "disposition": "REVIEW_REQUIRED", "observations": [{"scanner": "grype", "severity": "HIGH",
+                   "observed_at": "old", "scanner_run_id": "old"}]}
+        historical = {key: {"subject": {"platform": key[1]}, "syft": {"spdx_digest": "same"},
+                            "gate_state": "REVIEW_REQUIRED",
+                            "evidence_health": {"state": "HEALTHY"}, "findings": [finding]}}
+        fresh = {key: {"predecessor": {**historical[key], "findings": [
+            {**finding, "observations": [{**finding["observations"][0], "observed_at": "fresh",
+                                          "scanner_run_id": "fresh"}]},
+        ]}}}
+        with patch("reference_update.publisher.admit_component_update", return_value=fresh) as admit:
+            with patch("reference_update.publisher.historical_component_policy", return_value=historical) as history:
+                qualify_api_rollback(before, {}, "signed-qualification", now)
+                admit.assert_called_once_with(observed_at=now.isoformat())
+                history.assert_called_once_with("signed-qualification", fresh.keys())
+                fresh[key]["predecessor"]["findings"][0]["observations"][0]["severity"] = "CRITICAL"
+                with self.assertRaisesRegex(ValueError, "predecessor API rollback"):
+                    qualify_api_rollback(before, {}, "signed-qualification", now)
+                fresh[key]["predecessor"]["gate_state"] = "ACTIONABLE"
+                with self.assertRaisesRegex(ValueError, "predecessor API rollback"):
+                    qualify_api_rollback(before, {}, "signed-qualification", now)
+            before.expires = "2026-12-03T11:00:00Z"
+            with patch("reference_update.publisher.historical_component_policy") as history:
+                qualify_api_rollback(before, {}, "signed-qualification", now, comparison=fresh)
+                history.assert_not_called()
+
     def test_reference_forge_uses_existing_artifact_identity_for_one_authenticated_get(self):
         endpoint = "repos/SecPal/deployment/branches/main"
         reply = b'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"protected":true}'
