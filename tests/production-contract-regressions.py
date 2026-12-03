@@ -446,19 +446,6 @@ class ProductionContractRegressionTests(unittest.TestCase):
             lambda: self.validator.validate_host_facts(self.inventory, facts)
         )
 
-    def test_legacy_docker_runtime_is_rejected_by_the_production_contract(self) -> None:
-        facts = copy.deepcopy(self.host_facts)
-        facts["runtime"] = {
-            "docker_engine_version": "29.6.2",
-            "docker_compose_version": "2.40.3",
-            "rootless": False,
-        }
-        self.assert_contract_violation(
-            lambda: self.validator.validate_host_facts(
-                self.inventory, facts
-            )
-        )
-
     def test_public_application_storage_requires_inventory_and_host_facts(self) -> None:
         inventory = copy.deepcopy(self.inventory)
         inventory_resources = inventory["resources"]

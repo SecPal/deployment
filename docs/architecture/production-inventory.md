@@ -146,10 +146,10 @@ administrator path; its configuration is not account-writable and its complete
 definition tree contains no symlinks. The definition directory and the
 root-controlled service-account home use one shared path-access fact model;
 their canonical path, owner, mode, effective account write access, and complete
-ancestor write access are validated identically. Rootful Podman, Docker as the
-selected production runtime, Compose orchestration, compatibility packages,
-remote or socket APIs, host networking, auto-update, registry redirects,
-user-writable Quadlet overrides, and non-root-owned Quadlet units fail closed.
+ancestor write access are validated identically. The production runtime is
+rootless Podman with Quadlet. Admission rejects compatibility packages, remote
+or socket APIs, host networking, auto-update, registry redirects, user-writable
+Quadlet overrides, and non-root-owned Quadlet units.
 Inventory cannot supply arbitrary Podman flags, Quadlet text, security options,
 host-network toggles, runtime sockets, or update policy.
 

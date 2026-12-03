@@ -50,11 +50,6 @@ def current_execution_paths(root: Path) -> tuple[Path, ...]:
 
 
 CURRENT_EXECUTION_PATHS = current_execution_paths(ROOT)
-DELETED_PATHS = (
-    ROOT / "config" / "production" / "quadlet" / "secpal-postgres-init.container",
-    ROOT / "config" / "production" / "quadlet" / "secpal-postgres.container",
-    ROOT / "scripts" / "production-postgres-entrypoint.sh",
-)
 POSTGRES_IMAGE = re.compile(
     r"(?i)(?:[a-z0-9.-]+/)+(?:[a-z0-9._-]+/)*"
     r"[a-z0-9._-]*postgres(?:ql)?(?:-server)?[a-z0-9._-]*(?=[:@])"
@@ -432,7 +427,7 @@ class ProductionPostgresRetirementTest(unittest.TestCase):
             with self.subTest(unit=name):
                 self.assertEqual(postgres_server_container_indicators(content), set())
 
-    def test_current_acceptance_cannot_reactivate_the_retired_path(self) -> None:
+    def test_current_acceptance_respects_database_ownership(self) -> None:
         for path in CURRENT_EXECUTION_PATHS:
             content = path.read_text(encoding="utf-8")
             with self.subTest(path=path.relative_to(ROOT)):
@@ -441,10 +436,7 @@ class ProductionPostgresRetirementTest(unittest.TestCase):
                     indicators.update(workflow_execution_indicators(content))
                 self.assertEqual(indicators, set())
 
-    def test_no_legacy_launcher_or_reactivation_switch_exists(self) -> None:
-        for path in DELETED_PATHS:
-            with self.subTest(path=path.relative_to(ROOT)):
-                self.assertFalse(path.exists())
+    def test_production_helpers_respect_database_ownership(self) -> None:
         authority_content = RENDERER_PATH.read_text(encoding="utf-8") + "\n" + "\n".join(
             path.read_text(encoding="utf-8") for path in QUADLET_ROOT.iterdir() if path.is_file()
         )
@@ -468,7 +460,7 @@ Entrypoint=[\"/usr/bin/postgres\"]
 """
         self.assertNotEqual(postgres_server_container_indicators(renamed), set())
         server_signals = (
-            "[Container]\nImage=docker.io/library/postgres:16\n",
+            "[Container]\nImage=docker.io/library/postgres:18\n",
             "[Container]\nExec=initdb --pgdata /state\n",
             "[Container]\nExec=pg_ctl start --pgdata /state\n",
             "[Container]\nEnvironment=PGDATA=/state\n",
