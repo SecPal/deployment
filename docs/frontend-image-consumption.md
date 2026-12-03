@@ -22,18 +22,33 @@ The current Quadlet fixture uses the Nginx and PHP-FPM pair recorded in
 
 The source deployment and disposable integration contract now select:
 
-- Image: `ghcr.io/secpal/frontend@sha256:d893b3b5fc3861485f56460e85ba29e7e221cda0a729a192d3749c4c85a7342f`.
-- Source: `d1c5b82f9f07ce4fb6bdac2054eeaa70149e2e38`.
-- Publisher run: `42809674397` (attempt `1`), workflow
+- Image: `ghcr.io/secpal/frontend@sha256:6954ee63a157b15d36c64ba6e6b679ae5afed476c9f4325e8430338c049234b9`.
+- Source: `f120d994fd2546486f9bee16557f752c2c841b0b`.
+- Publisher run: `46871172533` (attempt `1`), workflow
   `SecPal/frontend/.github/workflows/publish-container.yml` on protected main,
   GitHub-hosted runners only.
-- Accepted build evidence: `ghcr.io/secpal/frontend@sha256:27cc637c5fc799d237ea640da0fdf27aa86021025ad648aeed3399b911bb1e34`.
+- Accepted build evidence: `ghcr.io/secpal/frontend@sha256:14a71b09e4071b0f95803627a6d774f28a3a43fe33882c42a0983627606a764f`.
 
 The existing OCI/attestation fetcher independently verifies this exact index and
 source before staging. The frontend release monitor re-evaluates the signed
 publisher's authoritative Syft SPDX with Grype and each exact native subject with
 Trivy through SecPal/.github#636. Scanner failures or stale databases cannot
 qualify deployment.
+
+The candidate native manifests are
+`sha256:e9d7026bb5b8fc26680cd824b8ba7edad272d90cf49187a06d7763bb1ae04341`
+on AMD64 and
+`sha256:c6294bb71e219ec116b2784aa09caec131983137afccaf3b22c1430d9dff8e49`
+on ARM64. The December 3 comparison evaluated the previous
+`d893b3b5fc3861485f56460e85ba29e7e221cda0a729a192d3749c4c85a7342f`
+index and this candidate with equivalent current inputs for each native
+platform. Both comparisons went from ACTIONABLE to CLEAN under
+`component-update-v1` with no finding requiring review. The API companion
+uses the existing pin and integration contract.
+[AMD64 predecessor](https://github.com/SecPal/frontend/actions/runs/47055267999) ·
+[AMD64 candidate](https://github.com/SecPal/frontend/actions/runs/47018294148) ·
+[ARM64 predecessor](https://github.com/SecPal/frontend/actions/runs/47094007766) ·
+[ARM64 candidate](https://github.com/SecPal/frontend/actions/runs/47094013743).
 
 These pins describe source acceptance. The
 [public reference publisher](public-reference-updates.md) and
