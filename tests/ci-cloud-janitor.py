@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import importlib.util
+from io import StringIO
 import sys
 import unittest
 import urllib.error
@@ -72,6 +74,18 @@ class DigitalOceanJanitorTests(unittest.TestCase):
         client = FakeClient([{"id": 77, "name": "spci-12345-2", "tags": self.tags()}])
         deleted = self.janitor.cleanup_expired(client, now=1_700_002_000, apply=False)
         self.assertEqual([77], deleted)
+        self.assertEqual([], client.deleted)
+
+    def test_inventory_exposes_unverified_test_names_without_deleting_them(self) -> None:
+        client = FakeClient([
+            {"id": 77, "name": "spci-12345-2", "tags": self.tags(expires=1_700_002_001)},
+            {"id": 78, "name": "spci-88888-1", "tags": []},
+            {"id": 79, "name": "other", "tags": []},
+        ])
+        output = StringIO()
+        with redirect_stdout(output):
+            self.assertEqual([], self.janitor.cleanup_expired(client, now=1_700_002_000, apply=True))
+        self.assertIn("owned_unexpired=1 owned_expired=0 unverified_test_names=1", output.getvalue())
         self.assertEqual([], client.deleted)
 
     def test_unexpired_droplet_is_ignored(self) -> None:

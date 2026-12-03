@@ -115,7 +115,7 @@ def _one_match(tags: list[str], pattern: re.Pattern[str]) -> re.Match[str] | Non
     return matches[0] if len(matches) == 1 else None
 
 
-def parse_candidate(droplet: dict[str, object], now: int) -> Candidate | None:
+def owned_candidate(droplet: dict[str, object]) -> Candidate | None:
     resource_id = droplet.get("id")
     name = droplet.get("name")
     raw_tags = droplet.get("tags")
@@ -142,8 +142,6 @@ def parse_candidate(droplet: dict[str, object], now: int) -> Candidate | None:
         return None
     if expires_epoch <= created_epoch or expires_epoch - created_epoch > MAX_TTL_SECONDS:
         return None
-    if expires_epoch > now or created_epoch > now:
-        return None
     return Candidate(
         resource_id=resource_id,
         run_id=run_id,
@@ -154,12 +152,20 @@ def parse_candidate(droplet: dict[str, object], now: int) -> Candidate | None:
     )
 
 
+def parse_candidate(droplet: dict[str, object], now: int) -> Candidate | None:
+    candidate = owned_candidate(droplet)
+    if candidate is None or candidate.expires > now:
+        return None
+    return candidate
+
+
 def cleanup_expired(client: Client, now: int, apply: bool) -> list[int]:
-    candidates = [
-        candidate
-        for droplet in client.list_droplets()
-        if (candidate := parse_candidate(droplet, now)) is not None
-    ]
+    inventory = [droplet for droplet in client.list_droplets()
+                 if str(droplet.get("name", "")).startswith("spci-")]
+    owned = [candidate for droplet in inventory if (candidate := owned_candidate(droplet)) is not None]
+    candidates = [candidate for candidate in owned if candidate.expires <= now]
+    print(f"DigitalOcean TTL inventory owned_unexpired={len(owned) - len(candidates)} "
+          f"owned_expired={len(candidates)} unverified_test_names={len(inventory) - len(owned)}")
     deleted: list[int] = []
     for candidate in candidates:
         current = parse_candidate(client.get_droplet(candidate.resource_id), now)

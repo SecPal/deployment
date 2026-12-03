@@ -412,14 +412,27 @@ def cleanup_expired(client: Any, now: int, apply: bool) -> list[tuple[str, str]]
         raise JanitorError("janitor clock is outside the supported epoch")
     candidates: dict[tuple[str, str], dict[str, Candidate]] = {}
     for component in DELETE_ORDER:
+        owned = 0
+        expired = 0
+        unverified = 0
         for resource in client.list_component(component):
-            candidate = parse_candidate(component, resource, now)
-            if candidate is None:
+            name = resource.get("name")
+            if not isinstance(name, str) or re.fullmatch(rf"sprk-.+-{component}", name) is None:
                 continue
+            candidate = owned_candidate(component, resource)
+            if candidate is None:
+                unverified += 1
+                continue
+            owned += 1
+            if now < int(dict(candidate.labels)["expires_at"]):
+                continue
+            expired += 1
             run = (candidate.run_id, candidate.run_attempt)
             if component in candidates.setdefault(run, {}):
                 raise JanitorError("ambiguous duplicate Rocky ownership candidate")
             candidates[run][component] = candidate
+        print(f"Rocky GCP TTL inventory {component} owned_unexpired={owned - expired} "
+              f"owned_expired={expired} unverified_test_names={unverified}", flush=True)
 
     deleted: list[tuple[str, str]] = []
     for run in sorted(candidates):
