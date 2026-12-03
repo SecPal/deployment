@@ -5,9 +5,10 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Shared host-native HAProxy base
 
-The RPM and host-service procedures below belong to the previous Rocky
-reference and its exact native evidence. The current FCOS rollout and
-infrastructure qualification are tracked in the [deployment roadmap](roadmap.md).
+This document covers the shared HAProxy runtime and the native RPM and
+systemd procedures used by the package and host qualification tooling.
+The [deployment roadmap](roadmap.md) tracks FCOS rollout and infrastructure
+qualification.
 
 Deployment #219 owns the shared runtime, HTTP routing, health, hygiene, logging
 and configuration lifecycle. It consumes #101's fixed backend and host-policy
@@ -77,14 +78,9 @@ non-origin-form request targets return 400. Origins never share a fallback
 backend. Application paths, CORS, Sanctum, cookie and data policy remain product
 contracts; the proxy does not rewrite routes, origin headers or cookies.
 
-API eligibility checks the product's `/health/ready` for HTTP 200, rather than
-Issue #101's transport-only `/health/live`. The static frontend's existing
-`/health/live` is its available HTTP surface; its immutable server starts after
-entrypoint initialization. It has no separate data-readiness route. The product
-references examined were API `7da77556e7a4896940b6c50ccf6ba2c3fb9a8653`
-(`HealthController`, health routes) and frontend
-`eb2a3496112e035b70e950da072736cac8f9b427` (`docker/default.conf`). This base
-introduces no product health endpoint or independent readiness definition.
+API eligibility requires HTTP 200 from the product's `/health/ready` endpoint.
+The frontend check uses `/health/live` after the static server completes
+entrypoint initialization.
 
 Checks run every second, with one failure excluding a backend and two successes
 restoring it; check timeout is three seconds. Health is sampled, not a promise
