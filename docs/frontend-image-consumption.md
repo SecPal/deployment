@@ -35,20 +35,12 @@ publisher's authoritative Syft SPDX with Grype and each exact native subject wit
 Trivy through SecPal/.github#636. Scanner failures or stale databases cannot
 qualify deployment.
 
-The candidate native manifests are
-`sha256:e9d7026bb5b8fc26680cd824b8ba7edad272d90cf49187a06d7763bb1ae04341`
-on AMD64 and
-`sha256:c6294bb71e219ec116b2784aa09caec131983137afccaf3b22c1430d9dff8e49`
-on ARM64. The December 3 comparison evaluated the previous
-`d893b3b5fc3861485f56460e85ba29e7e221cda0a729a192d3749c4c85a7342f`
-index and this candidate with equivalent current inputs for each native
-platform. Both comparisons went from ACTIONABLE to CLEAN under
-`component-update-v1` with no finding requiring review. The API companion
-uses the existing pin and integration contract.
-[AMD64 predecessor](https://github.com/SecPal/frontend/actions/runs/47055267999) ·
-[AMD64 candidate](https://github.com/SecPal/frontend/actions/runs/47018294148) ·
-[ARM64 predecessor](https://github.com/SecPal/frontend/actions/runs/47094007766) ·
-[ARM64 candidate](https://github.com/SecPal/frontend/actions/runs/47094013743).
+For an update review, `scripts/fetch-oci-attestation.py` authenticates the
+index, publisher and native manifest bindings. The central
+`component-update-v1` comparison admits the signed subjects with equivalent
+current scanner inputs. Record the comparison and its exact native scan links
+with the change in Deployment #93. The disposable integration workflow checks
+the application and API companion on both native architectures.
 
 These pins describe source acceptance. The
 [public reference publisher](public-reference-updates.md) and
