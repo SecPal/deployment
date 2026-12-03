@@ -22,8 +22,8 @@ from typing import Any
 API_ROOT = "https://compute.googleapis.com/compute/v1"
 PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 ZONE = "europe-west3-a"
-RUN_ID = re.compile(r"^[1-9][0-9]{0,19}$")
-RUN_ATTEMPT = re.compile(r"^[1-9][0-9]{0,2}$")
+RUN_ID = re.compile(r"[1-9][0-9]{0,19}")
+RUN_ATTEMPT = re.compile(r"[1-9][0-9]{0,2}")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 EPOCH = re.compile(r"^[1-9][0-9]{9}$")
 RESOURCE_ID = re.compile(r"^[1-9][0-9]{0,29}$")
@@ -140,7 +140,7 @@ class GCPClient:
         raise JanitorError("Google Compute deletion operation timed out")
 
 
-def parse_candidate(kind: str, resource: dict[str, object], now: int) -> Candidate | None:
+def owned_candidate(kind: str, resource: dict[str, object]) -> Candidate | None:
     if kind not in RESOURCE_KINDS:
         return None
     raw_labels = resource.get("labels")
@@ -173,9 +173,16 @@ def parse_candidate(kind: str, resource: dict[str, object], now: int) -> Candida
         return None
     created = int(created_at)
     expires = int(expires_at)
-    if expires <= created or expires - created > 10_800 or now < expires:
+    if expires <= created or expires - created > 10_800:
         return None
     return Candidate(kind, resource_id, expected_name, tuple(sorted(labels.items())))
+
+
+def parse_candidate(kind: str, resource: dict[str, object], now: int) -> Candidate | None:
+    candidate = owned_candidate(kind, resource)
+    if candidate is None or now < int(dict(candidate.labels)["expires_at"]):
+        return None
+    return candidate
 
 
 def cleanup_expired(client: Any, now: int, apply: bool) -> list[tuple[str, str]]:
@@ -183,10 +190,18 @@ def cleanup_expired(client: Any, now: int, apply: bool) -> list[tuple[str, str]]
         raise JanitorError("janitor clock is outside the supported epoch")
     expired: list[Candidate] = []
     for kind in RESOURCE_KINDS:
-        for resource in client.list_resources(kind):
-            candidate = parse_candidate(kind, resource, now)
-            if candidate is not None:
-                expired.append(candidate)
+        name_pattern = rf"spci-{RUN_ID.pattern}-{RUN_ATTEMPT.pattern}-{kind[:-1]}"
+        inventory = [resource for resource in client.list_resources(kind)
+                     if re.fullmatch(name_pattern, str(resource.get("name", "")))]
+        owned = [(candidate, resource) for resource in inventory
+                 if (candidate := owned_candidate(kind, resource)) is not None
+                 and int(dict(candidate.labels)["created_at"]) <= now]
+        due = [candidate for candidate, _ in owned if int(dict(candidate.labels)["expires_at"]) <= now]
+        unattached = sum(kind == "disks" and not resource.get("users") for _, resource in owned)
+        print(f"GCP TTL inventory {kind} owned_unexpired={len(owned) - len(due)} "
+              f"owned_expired={len(due)} unverified_test_names={len(inventory) - len(owned)} "
+              f"owned_unattached_disks={unattached}")
+        expired.extend(due)
 
     deleted: list[tuple[str, str]] = []
     for candidate in expired:
