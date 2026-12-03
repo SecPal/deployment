@@ -24,6 +24,8 @@ fixture() {
     cp "$key" "$store/original.key"
     : > "$reload_log"
     fail_candidate=false
+    fail_reload=false
+    fail_narrow=false
 }
 
 runtime() {
@@ -43,6 +45,7 @@ runtime() {
 
 cluster() { printf '%s\n' '1234:unchanged'; }
 reload() {
+    if "$fail_reload"; then return 1; fi
     # Old and newly installed leaves must both be trusted at the reload boundary.
     openssl verify -purpose sslserver -verify_hostname db.secpal.internal \
         -CAfile "$trust" "$served" "$certificate" >/dev/null
@@ -51,15 +54,23 @@ reload() {
 }
 
 probe() {
-    [[ $(fingerprint "$served") == "$1" ]] || return 1
+    [[ $(certificate_fingerprint "$served") == "$1" ]] || return 1
+    if "$fail_narrow" && cmp -s "$certificate" "$trust"; then return 1; fi
     if "$fail_candidate" && ! cmp -s "$store/original.pem" "$served"; then return 1; fi
     openssl verify -purpose sslserver -verify_hostname db.secpal.internal \
         -CAfile "$trust" "$served" >/dev/null
 }
 await_probe() { probe "$@"; }
 
-if [[ ${1:-} == reject-candidate ]]; then
-    store=$2 certificate=$3 key=$4 trust=$5 served=$6 reload_log=$7 fail_candidate=true
+if [[ ${1:-} == reject-* ]]; then
+    store=$2 certificate=$3 key=$4 trust=$5 served=$6 reload_log=$7
+    fail_candidate=false fail_reload=false fail_narrow=false
+    case $1 in
+        reject-candidate) fail_candidate=true ;;
+        reject-reload) fail_reload=true ;;
+        reject-narrow-trust) fail_narrow=true ;;
+        *) exit 64 ;;
+    esac
     renew
     exit
 fi
@@ -100,10 +111,29 @@ openssl req -new -x509 -key "$key" -days 365 -subj '/CN=db.secpal.internal/seria
     -addext 'extendedKeyUsage=serverAuth' -out "$store/replayed.pem"
 cat "$certificate" "$store/replayed.pem" > "$trust"
 cp "$store/replayed.pem" "$certificate"
+cp "$trust" "$store/overlap.pem"
+if bash "$0" reject-reload "$store" "$certificate" "$key" "$trust" "$served" "$reload_log"; then
+    exit 1
+fi
+cmp "$trust" "$store/overlap.pem"
+cmp "$served" "$store/original.pem"
+[[ ! -s $reload_log ]]
+if bash "$0" reject-narrow-trust "$store" "$certificate" "$key" "$trust" "$served" "$reload_log"; then
+    exit 1
+fi
+cmp "$trust" "$store/overlap.pem"
+cmp "$served" "$store/replayed.pem"
 (renew)
 cmp "$certificate" "$store/replayed.pem"
 cmp "$certificate" "$served"
 cmp "$certificate" "$trust"
-[[ $(wc -l < "$reload_log") == 1 ]]
+[[ $(wc -l < "$reload_log") == 2 ]]
+
+(
+    # Exercise the production source order without enrolling or touching a guest.
+    # shellcheck source=scripts/fcos-lab-rollout-guest.sh disable=SC1091
+    source "$root/scripts/fcos-lab-rollout-guest.sh"
+    [[ $(certificate_fingerprint "$temp/current/server.crt") =~ ^[0-9A-F]{64}$ ]]
+)
 
 printf '%s\n' 'PostgreSQL certificate material passed threshold, overlap, idempotency and rollback checks.'

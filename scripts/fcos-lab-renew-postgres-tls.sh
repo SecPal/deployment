@@ -28,7 +28,7 @@ replace() {
     ' bash "$destination" < "$input"
 }
 
-fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'; }
+certificate_fingerprint() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'; }
 cluster() { sql "SELECT system_identifier::text || ':' || pg_postmaster_start_time()::text FROM pg_control_system()"; }
 reload() { [[ $(sql 'SELECT pg_reload_conf()') == t ]]; }
 
@@ -131,7 +131,7 @@ renew() {
     runtime podman unshare cat -- "$certificate" > "$work/previous.pem"
     runtime podman unshare cat -- "$trust" > "$work/previous-trust.pem"
     [[ $(stat -c %s "$work/previous-trust.pem") -le 16384 ]]
-    before=$(fingerprint "$work/previous.pem")
+    before=$(certificate_fingerprint "$work/previous.pem")
     identity=$(cluster)
     [[ $identity =~ ^[0-9]+:.+$ ]]
     runtime podman unshare openssl pkey -in "$key" -pubout > "$work/key.pub"
@@ -149,16 +149,21 @@ renew() {
         found=false
         for anchor in "$work"/trust-*.pem; do
             verify_certificate "$anchor"
-            if [[ $(fingerprint "$anchor") == "$before" ]]; then found=true; fi
+            if [[ $(certificate_fingerprint "$anchor") == "$before" ]]; then found=true; fi
         done
         "$found"
-        reload && await_probe "$before"
+        reload || return 1
+        await_probe "$before" || return 1
         [[ $(cluster) == "$identity" ]]
-        replace "$trust" "$work/previous.pem"
+        if ! replace "$trust" "$work/previous.pem" || ! probe "$before"; then
+            replace "$trust" "$work/previous-trust.pem"
+            return 1
+        fi
         cp -- "$work/previous.pem" "$work/previous-trust.pem"
+    else
+        phase=verify-current
+        probe "$before"
     fi
-    phase=verify-current
-    probe "$before"
     if openssl x509 -checkend $((30 * 86400)) -in "$work/previous.pem" -noout >/dev/null; then
         printf '%s\n' 'fcos-lab-postgres-tls: current certificate is outside the renewal window'
         return
@@ -175,7 +180,7 @@ renew() {
         -addext 'extendedKeyUsage=serverAuth' > "$work/candidate.pem"
     verify_certificate "$work/candidate.pem"
     openssl x509 -checkend $((364 * 86400)) -in "$work/candidate.pem" -noout >/dev/null
-    after=$(fingerprint "$work/candidate.pem")
+    after=$(certificate_fingerprint "$work/candidate.pem")
     [[ $after != "$before" ]]
     cat "$work/previous.pem" "$work/candidate.pem" > "$work/overlap.pem"
     openssl verify -purpose sslserver -verify_hostname db.secpal.internal -CAfile "$work/overlap.pem" \
@@ -197,7 +202,7 @@ renew() {
     printf '%s\n' 'fcos-lab-postgres-tls: renewed certificate and verified authenticated TLS after reload'
 }
 
-main() {
+renew_enrolled_postgres_tls() {
     trap 'printf "%s\n" "fcos-lab-postgres-tls.enrollment: failed" >&2' ERR
     # Use the guest's account, enrollment and deployment lock. No SSH operation
     # or controller credential is involved.
@@ -233,5 +238,5 @@ main() {
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-    main "$@"
+    renew_enrolled_postgres_tls "$@"
 fi

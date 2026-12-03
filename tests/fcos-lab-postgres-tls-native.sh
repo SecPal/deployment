@@ -65,7 +65,7 @@ runtime() {
 }
 probe() {
     local expected=$1
-    [[ $(fingerprint "$certificate") == "$expected" ]] || return 1
+    [[ $(certificate_fingerprint "$certificate") == "$expected" ]] || return 1
     podman exec -i "$container" bash -es -- <<'CLIENT'
 set -eu
 base='hostaddr=127.0.0.1 dbname=secpal user=secpal_poc_runtime connect_timeout=3'
@@ -87,9 +87,9 @@ grep -Ei 'pg_hba\.conf.*no encryption' /tmp/plain >/dev/null
 CLIENT
 }
 previous=$(cluster)
-old=$(fingerprint "$certificate")
+old=$(certificate_fingerprint "$certificate")
 (renew)
-[[ $(cluster) == "$previous" && $(fingerprint "$certificate") != "$old" ]]
+[[ $(cluster) == "$previous" && $(certificate_fingerprint "$certificate") != "$old" ]]
 cmp "$certificate" "$trust"
 (renew)
 printf '%s\n' 'Isolated PostgreSQL 18 accepted the new exact server certificate over authenticated TLS 1.3 after reload; cluster and postmaster identity were unchanged.'
