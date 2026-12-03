@@ -76,6 +76,7 @@ python3 tests/postgres-fixture-contract.py
 python3 tests/postgresql-qualification-contract.py
 python3 tests/quadlet-integration-contract.py
 python3 tests/fcos-application-poc.py
+bash tests/fcos-lab-postgres-tls.sh
 python3 tests/fcos-lab-rollout.py
 python3 tests/fcos-lab-rollout-adapter.py
 python3 tests/reference-update.py
