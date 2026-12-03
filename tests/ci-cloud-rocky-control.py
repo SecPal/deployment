@@ -34,7 +34,6 @@ SCHEMA_NAMES = (
     "rocky-cloud-preparation-evidence.schema.json",
     "rocky-cloud-preparation-failure-evidence.schema.json",
     "rocky-cloud-qualification-evidence.schema.json",
-    "rocky-cloud-qualification-readiness-failure.schema.json",
     "rocky-cloud-target-source-failure.schema.json",
     "rocky-cloud-target-qualification-failure.schema.json",
 )

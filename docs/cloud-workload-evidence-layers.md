@@ -7,12 +7,9 @@ SPDX-License-Identifier: MIT
 
 ## Operational status
 
-The portable rootless workload evidence interfaces remain in source and are
-covered by repository tests. The former Rocky GCP dispatcher wired those
-interfaces after the independent host-admission step. Provisioning and
-qualification dispatch were retired in [#395](https://github.com/SecPal/deployment/pull/395).
-Original observations retain their exact source, target, run, attempt, and
-host bindings. [Retained cloud recovery](rocky-cloud-qualification.md)
+The repository tests the portable rootless workload evidence interfaces.
+The separate [cloud recovery procedure](rocky-cloud-qualification.md)
+covers retained provider resources.
 
 The disposable workload uses PostgreSQL 18 and a loopback HAProxy fixture. Workload
 acceptance covers the scoped workload. Host admission, provider cleanup,

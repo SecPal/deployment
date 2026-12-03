@@ -8,6 +8,7 @@ from pathlib import Path
 import ctypes
 import ctypes.util
 import importlib.util
+import runpy
 import subprocess
 from types import SimpleNamespace
 import sys
@@ -124,6 +125,18 @@ class BackendContractTest(unittest.TestCase):
         for backend in contract.BACKENDS.values():
             self.assertEqual(backend.container_port, 8080)
             self.assertEqual(backend.readiness_path, "/health/live")
+
+    def test_http_fixture_requires_edge_only_networking_for_both_products(self):
+        tests_dir = Path(__file__).resolve().parent
+        fixture_unit = runpy.run_path(str(tests_dir / "product-backend-quadlet-lifecycle.py"))["fixture_unit"]
+        quadlets = tests_dir.parent / "config/production/quadlet"
+        for role in contract.BACKENDS:
+            source = (quadlets / f"secpal-{role}.container").read_text()
+            self.assertIn("Network=secpal-edge.network", fixture_unit(source, role))
+            for directive in ("Network=secpal-application.network", "AddHost=db.example.invalid:192.0.2.1"):
+                changed = source.replace("Network=secpal-edge.network", f"Network=secpal-edge.network\n{directive}")
+                with self.subTest(role=role, directive=directive), self.assertRaisesRegex(ValueError, "network authority"):
+                    fixture_unit(changed, role)
 
     def test_host_policy_has_no_arbitrary_uid_or_port_interpolation(self):
         for uid in (0, -1, True, "100; flush ruleset", "001", 2**32):

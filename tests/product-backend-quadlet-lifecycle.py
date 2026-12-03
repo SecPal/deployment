@@ -23,9 +23,31 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-sys.path.insert(0, str(ROOT / "scripts/ci-cloud"))
 from product_backend_contract import BACKENDS
-from product_backend_qualification_contract import FIXTURE_NETWORKS, fixture_unit
+
+FIXTURE_NETWORKS = ("edge",)
+
+
+def fixture_unit(source, role):
+    """Transport-only adaptation of accepted product units, never caller data.
+
+    Publication, image and rootless hardening remain production-owned. The
+    HTTP-only fixture preserves each role's production network and publisher.
+    Its synthetic API response grants no PostgreSQL or product-readiness claim.
+    """
+    source_lines = source.splitlines()
+    publications = [line for line in source_lines if line.startswith("PublishPort=")]
+    if role not in BACKENDS or publications != [BACKENDS[role].publication]:
+        raise ValueError("reviewed product publication")
+    networks = [line for line in source_lines if line.startswith("Network=")]
+    if networks != ["Network=secpal-edge.network"] or any(line.startswith("AddHost=") for line in source_lines):
+        raise ValueError("reviewed product network authority")
+    lines = [line for line in source_lines if not line.startswith((
+        'Requires=', 'After=', 'PartOf=', 'ExecStartPre=', 'Environment=',
+        'Mount=type=bind,', 'Volume=secpal-fpm.volume:', 'Health', 'Notify=', 'LogDriver=', 'LogOpt='))]
+    if role == "frontend":
+        lines.insert(lines.index("Pull=never"), "Environment=SECPAL_API_URL=https://api.secpal.example.invalid")
+    return "\n".join(lines) + "\n"
 
 
 def command(operation: str, arguments: list[str], *, environment=None, accepted=(0,)) -> str:
@@ -66,8 +88,11 @@ def main() -> None:
     renderer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(renderer)
     production = renderer.build_units(renderer.load_contract(renderer.DEFAULT_CONTRACT))
-    with tempfile.TemporaryDirectory(prefix="backend101-", dir=ROOT / ".context") as temporary:
+    with tempfile.TemporaryDirectory(prefix="backend101-") as temporary:
         directory = Path(temporary)
+        api_fixture = directory / "api-http.conf"
+        api_fixture.write_bytes((ROOT / "scripts/ci-cloud/product-backend-http-fixture.conf").read_bytes())
+        api_fixture.chmod(0o644)
         prefix = "secpal-" + directory.name
         quadlets = directory / "quadlets"
         generated = directory / "generated"
@@ -77,11 +102,11 @@ def main() -> None:
         for name, content in production.items():
             if name not in {"secpal-api.container", "secpal-frontend.container", "secpal-edge.network"}:
                 continue
-            # Share the qualification's HTTP-only role/network projection.
+            # Preserve publication and isolate the HTTP-only fixture.
             if name.endswith(".container"):
                 role = "frontend" if "frontend" in name else "api"
-                content = fixture_unit(content, role).replace("secpal-backend101-", "secpal-")
-            lines = [line for line in content.splitlines() if not line.startswith(
+                content = fixture_unit(content, role)
+            lines = [line.replace("secpal-", prefix + "-") for line in content.splitlines() if not line.startswith(
                 ("Requires=", "After=", "PartOf=", "ExecStartPre=",
                  "Mount=type=bind,", "LogOpt=", "LogDriver=", "Notify=",
                  "HealthCmd=", "HealthInterval=", "HealthTimeout=", "HealthRetries=",
@@ -89,6 +114,8 @@ def main() -> None:
             if name.endswith(".container"):
                 # This fixture grades host HTTP directly, independent of the
                 # application-state/runtime-health outcome owned elsewhere.
+                if role == "api":
+                    lines.insert(lines.index("Pull=never"), f"Volume={api_fixture}:/etc/nginx/nginx.conf:ro,Z")
                 lines.insert(lines.index("Pull=never"), "Notify=conmon")
                 lines.insert(lines.index("Pull=never"), "LogDriver=k8s-file")
                 lines.insert(lines.index("Pull=never"), f"LogOpt=path={directory}/{name}.log")
@@ -96,7 +123,7 @@ def main() -> None:
                 lines.insert(lines.index("[Service]") + 1, "UnsetEnvironment=" + " ".join(runtime.FORBIDDEN_RUNTIME_ENVIRONMENT))
                 services.append(name.replace("secpal", prefix, 1).replace(".container", ".service"))
             fixture_name = name.replace("secpal", prefix, 1)
-            text = "\n".join(lines).replace("secpal-", prefix + "-") + "\n"
+            text = "\n".join(lines) + "\n"
             (quadlets / fixture_name).write_text(text, encoding="utf-8")
         environment["QUADLET_UNIT_DIRS"] = str(quadlets)
         command("generate-native-quadlets", ["/usr/lib/systemd/user-generators/podman-user-generator",

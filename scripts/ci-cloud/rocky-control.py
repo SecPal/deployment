@@ -62,8 +62,6 @@ SCHEMAS = {
     "preparation-failure": ROOT
     / "schemas/rocky-cloud-preparation-failure-evidence.schema.json",
     "qualification": ROOT / "schemas/rocky-cloud-qualification-evidence.schema.json",
-    "qualification-readiness-failure": ROOT
-    / "schemas/rocky-cloud-qualification-readiness-failure.schema.json",
     "target-source-failure": ROOT
     / "schemas/rocky-cloud-target-source-failure.schema.json",
     "target-qualification-failure": ROOT
