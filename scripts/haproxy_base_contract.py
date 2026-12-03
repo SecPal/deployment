@@ -130,6 +130,7 @@ def routing_sections(routing: Routing, generation: str | None = None, *,
                      fixture_https_port: int = 443,
                      fixture_network: bool = False,
                      normalize_http2: bool = False,
+                     probe_api_liveness: bool = False,
                      identity_rules: tuple[str, ...] = (),
                      inspection_rules: tuple[str, ...] = ()) -> str:
     """Fixed origins/backends for reviewed listener/identity consumers."""
@@ -186,7 +187,7 @@ def routing_sections(routing: Routing, generation: str | None = None, *,
     # immutable server starts after entrypoint initialization. API data-state
     # readiness explicitly differs from #101's HTTP transport-only check.
     for role, backend in BACKENDS.items():
-        path = '/health/ready' if role == 'api' else backend.readiness_path
+        path = '/health/ready' if role == 'api' and not probe_api_liveness else backend.readiness_path
         endpoint = (f'{role}:8080 resolvers podman init-addr none'
                     if fixture_network else backend.endpoint)
         rules += f'''
@@ -210,12 +211,14 @@ def fixture_tls_listener() -> str:
 
 
 def fixture_routing_sections(routing: Routing, https_port: int, *,
+                             probe_api_liveness: bool = False,
                              inspection_rules: tuple[str, ...] = ()) -> str:
     return routing_sections(
         routing,
         fixture_network=True,
         fixture_https_port=https_port,
         normalize_http2=True,
+        probe_api_liveness=probe_api_liveness,
         inspection_rules=inspection_rules,
         identity_rules=(
             "http-request set-header X-Forwarded-For %[src]",

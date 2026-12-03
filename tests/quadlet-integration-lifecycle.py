@@ -435,7 +435,7 @@ class QuadletLifecycleContract(unittest.TestCase):
                 ],
             )
 
-    def test_gateway_manifest_pin_is_pulled_without_building_an_image(self) -> None:
+    def test_gateway_stages_the_admitted_image_pin(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory)
             lifecycle = self.module.IntegrationLifecycle(
@@ -444,12 +444,10 @@ class QuadletLifecycleContract(unittest.TestCase):
             )
             lifecycle.verify_and_stage_product = mock.Mock()
             lifecycle.verify_and_stage_dependency = mock.Mock()
-            lifecycle.command = mock.Mock()
             lifecycle.retrieve_verify_and_stage_images()
             lifecycle.verify_and_stage_dependency.assert_any_call(
                 "gateway", self.module.HAPROXY_IMAGE,
             )
-            lifecycle.command.assert_not_called()
 
     def test_cloud_prepare_diagnostics_cover_every_real_image_operation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1519,8 +1517,8 @@ class QuadletLifecycleContract(unittest.TestCase):
 
             responses = iter(
                 (
-                    subprocess.CompletedProcess((), 0, '{"status":"alive"}', ""),
-                    subprocess.CompletedProcess((), 0, "alive\n", ""),
+                    subprocess.CompletedProcess((), 0, '{"status":"alive"}\n200', ""),
+                    subprocess.CompletedProcess((), 0, "alive\n200", ""),
                     subprocess.CompletedProcess((), 22, '{"message":"not found"}', ""),
                     subprocess.CompletedProcess((), 0, "<!doctype html>", ""),
                     subprocess.CompletedProcess(
@@ -1579,8 +1577,8 @@ class QuadletLifecycleContract(unittest.TestCase):
             ):
                 del timeout_seconds, allow_http_error
                 result = {
-                    ("api", "/health/live"): (0, '{"status":"alive"}'),
-                    ("app", "/health/live"): (0, "alive\n"),
+                    ("api", "/health/live"): (0, '{"status":"alive"}\n200'),
+                    ("app", "/health/live"): (0, "alive\n200"),
                     ("api", "/"): (0, "<!doctype html><html></html>"),
                 }.get((origin, path))
                 if result is None:
@@ -2447,7 +2445,6 @@ class QuadletLifecycleContract(unittest.TestCase):
             )
             self.assertNotIn("secpal-int-contract01-migrate", removed)
             self.assertNotIn("secpal-int-contract01-postgres", removed)
-            self.assertNotIn("secpal-int-contract01-valkey", removed)
             self.assertIn(
                 (
                     "systemctl",

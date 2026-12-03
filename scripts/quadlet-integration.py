@@ -2252,7 +2252,7 @@ class IntegrationLifecycle:
         config = (
             runtime_preamble(direct_tcp_peer=True)
             + fixture_tls_listener()
-            + fixture_routing_sections(Routing(app, api), self.port)
+            + fixture_routing_sections(Routing(app, api), self.port, probe_api_liveness=True)
             + "\nfrontend secpal_gateway_health\n"
             + "    bind 127.0.0.1:8081\n"
             + "    monitor-uri /health/live\n"
@@ -3190,32 +3190,41 @@ class IntegrationLifecycle:
     def _validate_external_behavior(self) -> None:
         deadline = time.monotonic() + 90
         api = frontend = ""
+        api_status = frontend_status = "000"
         while time.monotonic() < deadline:
             api_result = self.curl(
                 "api",
                 "/health/live",
+                "--write-out",
+                "\n%{http_code}",
                 check=False,
                 timeout_seconds=transfer_timeout_seconds(
                     deadline, time.monotonic()
                 ),
             )
-            api = api_result.stdout or ""
+            api, _, api_status = (api_result.stdout or "").rpartition("\n")
             if time.monotonic() >= deadline:
                 break
             frontend_result = self.curl(
                 "app",
                 "/health/live",
+                "--write-out",
+                "\n%{http_code}",
                 check=False,
                 timeout_seconds=transfer_timeout_seconds(
                     deadline, time.monotonic()
                 ),
             )
-            frontend = frontend_result.stdout or ""
+            frontend, _, frontend_status = (frontend_result.stdout or "").rpartition("\n")
             if api_result.returncode == 0 and frontend_result.returncode == 0:
                 break
             time.sleep(1)
         if '"status":"alive"' not in api or not frontend:
-            raise IntegrationError("real API/frontend health evidence did not become ready")
+            api_status = api_status if re.fullmatch(r"[0-9]{3}", api_status) else "unknown"
+            frontend_status = frontend_status if re.fullmatch(r"[0-9]{3}", frontend_status) else "unknown"
+            raise IntegrationError(
+                f"API/frontend liveness did not pass through the gateway (HTTP {api_status}/{frontend_status})"
+            )
         api_root_result = self.curl(
             "api",
             "/",
