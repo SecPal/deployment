@@ -235,6 +235,13 @@ if [ -n "$unexpected_symlink" ]; then
   fail "unexpected symlink found: $unexpected_symlink"
 fi
 
+# Product image definitions and private operating material have separate owners.
+for path in Dockerfile Containerfile certificates secrets; do
+  if [ -e "$path" ] || [ -L "$path" ]; then
+    fail "path belongs outside the Deployment source tree: $path"
+  fi
+done
+
 if ! find . \( -path ./.git -o -path ./.context -o -path ./node_modules -o -path ./playwright-report -o -path ./test-results \) -prune -o -type f -print0 |
   scripts/reject-sensitive-paths.sh; then
   fail "forbidden sensitive path exists"
