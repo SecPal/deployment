@@ -401,6 +401,9 @@ def build(
         if role == "gateway" and gateway == "haproxy":
             continue
         lines = container_lines(content, prefix, root, role)
+        if not restore and role_file == "secrets-init.container":
+            lines.insert(lines.index("[Container]") + 1,
+                         "Environment=SECPAL_POSTGRES_TLS_PROFILE=persistent-lab")
         if least_privilege and name.endswith(".container"):
             lines = database_role_mounts(lines, prefix, root, role)
         if role == "api" and restore:
