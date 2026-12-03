@@ -167,6 +167,37 @@ Changes that require a migration stay under the broader #93 contract. The
 [one-time synthetic address cutover](synthetic-address-contract-cutover.md)
 defines the attended procedure for the exact #3114 and #2280 candidates.
 
+### PostgreSQL certificate maintenance
+
+On each enrolled Lab guest, install the reviewed
+`scripts/fcos-lab-renew-postgres-tls.sh` as
+`/usr/local/libexec/secpal-fcos-lab-rollout/renew-postgres-tls` with owner
+`root:root` and mode `0755`. Install the corresponding
+`secpal-fcos-lab-postgres-tls.service` and `.timer` from
+`config/quadlet/fcos-lab-rollout/` into the guest's system unit directory.
+The timer checks at 05:45 UTC before the 06:15 UTC observation. Renewal is due
+at 30 days remaining. A failure is visible on the oneshot service. A
+seven-day certificate warning escalates overdue maintenance.
+
+The service takes the existing guest rollout lock and uses the rootless
+workload account. It reuses the PostgreSQL key and stages two self-signed
+certificates with distinct distinguished names and the same DNS identity.
+The runtime trust bundle covers both certificates before PostgreSQL reloads
+the replacement. The FPM client verifies the served certificate, authenticates
+over TLS 1.3 with channel binding, and checks rejection of a wrong hostname
+and plaintext. After reconnection the service narrows trust to the new
+certificate. The same cluster identifier and postmaster start time must
+remain visible. On failure it restores the prior certificate and trust under
+the same lock and validates the restored connection.
+
+Qualify the new initializer and review the existing foundation admission
+before advancing the retained Labs' protected release inputs. On a
+disposable enrolled fixture, exercise a due certificate, an interrupted
+overlap, and a failed reload or connection. For each admitted Lab, run the
+oneshot against its current certificate and verify the journal, timer,
+client readiness, and existing certificate observation. Record operational
+acceptance on the guest separately from source validation.
+
 ### Backend compatibility evidence
 
 Before proposing a backend pin change, render a disposable

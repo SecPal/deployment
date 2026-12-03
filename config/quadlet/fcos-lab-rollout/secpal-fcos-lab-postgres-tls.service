@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 SecPal Contributors
+# SPDX-License-Identifier: MIT
+
+[Unit]
+Description=Renew the enrolled FCOS Lab PostgreSQL certificate when due
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/secpal-fcos-lab-rollout/renew-postgres-tls
+UMask=0077
+StandardInput=null
+TimeoutStartSec=6min
+TimeoutStopSec=3min
