@@ -48,12 +48,6 @@ updates:
       interval: daily
       time: "04:00"
       timezone: Europe/Berlin
-  - package-ecosystem: docker
-    directory: /containers/phase-b-gateway
-    schedule:
-      interval: daily
-      time: "04:00"
-      timezone: Europe/Berlin
   - package-ecosystem: opentofu
     directory: /infra/ci-cloud/digitalocean
     schedule:

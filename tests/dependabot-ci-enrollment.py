@@ -33,14 +33,8 @@ class EnrollmentContract(unittest.TestCase):
         )
         self.assertEqual(job['with']['phase'], '2')
         self.assertEqual(job['with']['merge-method'], 'squash')
-        self.assertEqual(job['with']['allowed-ecosystems'], 'github_actions,npm_and_yarn,pre_commit,docker,pip')
-        self.assertEqual(json.loads(job['with']['docker-rules']), [{
-            'image': 'library/caddy',
-            'paths': ['containers/phase-b-gateway/Containerfile'],
-            'line': '2.11',
-            'suffix': '-alpine',
-            'digestRefresh': True,
-        }])
+        self.assertEqual(job['with']['allowed-ecosystems'], 'github_actions,npm_and_yarn,pre_commit,pip')
+        self.assertNotIn('docker-rules', job['with'])
         self.assertEqual(job['with']['pre-commit-path'], '.pre-commit-config.yaml')
         self.assertEqual(json.loads(job['with']['workflow-paths']), [
             '.github/workflows/quality.yml',

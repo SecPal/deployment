@@ -64,6 +64,9 @@ API_DIGEST = "sha256:d801509d2c7cb4d5ab78314484560b19261548395c71361cf1d7f3edcaf
 PHP_FPM_DIGEST = "sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e"
 FRONTEND_DIGEST = "sha256:6954ee63a157b15d36c64ba6e6b679ae5afed476c9f4325e8430338c049234b9"
 POSTGRES_DIGEST = "sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af"
+HAPROXY_DIGEST = "sha256:5ddf08c89c95a311f4bfb761d74016597fdca76ecfcdf169ed1bab117f3da1ea"
+HAPROXY_IMAGE = f"docker.io/library/haproxy@{HAPROXY_DIGEST}"
+HAPROXY_CONFIG = "/usr/local/etc/haproxy/haproxy.cfg"
 
 ROLES = (
     "secrets-init", "postgres", "migrate", "api", "php-fpm",
@@ -185,7 +188,11 @@ ROLE_BINDS = {
     "worker-hash-chain": API_BINDS,
     "scheduler": API_BINDS,
     "frontend": (),
-    "gateway": (("Caddyfile", "/etc/caddy/Caddyfile"),),
+    "gateway": (
+        ("haproxy.cfg", HAPROXY_CONFIG),
+        ("viewer.pem", "/run/secpal-viewer/viewer.pem"),
+        ("integration-gateway-health.sh", "/run/secpal/gateway-health.sh"),
+    ),
 }
 API_TMPFS = (
     ("/tmp", 32, "0700", True),
@@ -206,14 +213,14 @@ ROLE_TMPFS = {
     "worker-hash-chain": API_TMPFS,
     "scheduler": API_TMPFS,
     "frontend": (("/tmp", 32, "0700", True),),
-    "gateway": (("/tmp", 16, "0700", True), ("/config", 16, "0700", True), ("/data", 32, "0700", True)),
+    "gateway": (("/tmp", 16, "0700", True),),
 }
 ROLE_IDENTITIES = {
     "secrets-init": (0, 0), "postgres": (999, 999),
     "migrate": (10001, 10001), "api": (10001, 10001), "php-fpm": (10001, 10001),
     "worker-general": (10001, 10001), "worker-hash-chain": (10001, 10001),
     "scheduler": (10001, 10001), "frontend": (101, 101),
-    "gateway": (10003, 10003),
+    "gateway": (99, 99),
 }
 HEALTHY_ROLES = {"postgres", "api", "php-fpm", "frontend", "gateway"}
 HEALTH_INTERVAL_USEC = {
@@ -225,6 +232,11 @@ HEALTH_INTERVAL_USEC = {
 }
 API_ENTRYPOINT = ("docker-php-entrypoint",)
 ROLE_EXECUTION = {
+    "gateway": (
+        ("/usr/local/sbin/haproxy",),
+        ("-W", "-db", "-f", HAPROXY_CONFIG),
+        ("CMD-SHELL", "/bin/bash /run/secpal/gateway-health.sh"),
+    ),
     "secrets-init": (
         ("/bin/sh", "/run/secpal/init-local-secrets.sh"),
         (),
@@ -314,7 +326,7 @@ def valid_observations() -> dict[str, object]:
         "api": f"localhost/secpal-ci-api@{API_DIGEST}",
         "postgres": f"localhost/secpal-ci-postgres@{POSTGRES_DIGEST}",
         "frontend": f"localhost/secpal-ci-frontend@{FRONTEND_DIGEST}",
-        "gateway": f"localhost/secpal-ci-gateway-{instance}@sha256:{9:064x}",
+        "gateway": HAPROXY_IMAGE,
     }
     units = [
         {
@@ -561,7 +573,7 @@ def valid_observations() -> dict[str, object]:
                     if role == "postgres"
                     else f"localhost/secpal-ci-frontend@{FRONTEND_DIGEST}"
                     if role == "frontend"
-                    else f"localhost/secpal-ci-gateway-{instance}@sha256:{9:064x}"
+                    else HAPROXY_IMAGE
                 ),
                 "image_id": f"sha256:{role_index + 1:064x}",
                 "image_digest": (
@@ -575,7 +587,7 @@ def valid_observations() -> dict[str, object]:
                     if role == "postgres"
                     else FRONTEND_DIGEST
                     if role == "frontend"
-                    else f"sha256:{9:064x}"
+                    else HAPROXY_DIGEST
                 ),
             }
         )
@@ -797,6 +809,8 @@ class WorkloadEvidenceTests(unittest.TestCase):
         self.assertEqual(module.API_DIGEST, self.collector.API_DIGEST)
         self.assertEqual(module.PHP_FPM_DIGEST, self.collector.PHP_FPM_DIGEST)
         self.assertEqual(module.FRONTEND_DIGEST, self.collector.FRONTEND_DIGEST)
+        self.assertEqual(module.HAPROXY_IMAGE.rsplit("@", 1)[1], self.collector.HAPROXY_DIGEST)
+        self.assertEqual(module.GATEWAY_MOUNTS, self.collector.ROLE_CONTRACTS["gateway"].binds)
         self.assertEqual(
             module.POSTGRES_FIXTURE.image.rsplit("@", 1)[1],
             self.collector.POSTGRES_DIGEST,
@@ -1618,7 +1632,7 @@ class WorkloadEvidenceTests(unittest.TestCase):
                 for unit in evidence["live"]["installed_units"]
                 if unit["name"].endswith("-gateway.container")
             ).__setitem__(
-                "image", f"localhost/secpal-ci-gateway-aaaaaaaaaaaa@sha256:{8:064x}"
+                "image", f"docker.io/library/haproxy@sha256:{8:064x}"
             ),
             "WORKLOAD_IMAGE_PROVENANCE",
         )

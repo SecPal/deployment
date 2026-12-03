@@ -435,50 +435,21 @@ class QuadletLifecycleContract(unittest.TestCase):
                 ],
             )
 
-    def test_gateway_manifest_pin_drives_staging_and_build(self) -> None:
-        reference = "docker.io/library/caddy:2.10.3-alpine@sha256:" + "a" * 64
-        for name, source, accepted in (
-            ("updated pin", f"FROM {reference}\n", True),
-            ("indirect image", "FROM ${CADDY_IMAGE}\n", False),
-            ("unpinned image", "FROM docker.io/library/caddy:2.10.3-alpine\n", False),
-            ("multiple stages", f"FROM {reference}\nFROM {reference}\n", False),
-            ("lowercase extra stage", f"FROM {reference}\nfrom {reference}\n", False),
-            ("indented extra stage", f"FROM {reference}\n  FROM {reference}\n", False),
-        ):
-            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
-                temporary = Path(directory)
-                root = temporary / "repo"
-                containerfile = root / "containers/phase-b-gateway/Containerfile"
-                containerfile.parent.mkdir(parents=True)
-                containerfile.write_text(source, encoding="utf-8")
-                fixture = temporary / "runtime"
-                fixture.mkdir(mode=0o700)
-                lifecycle = self.module.IntegrationLifecycle(
-                    root=root, instance="contract01", port=18443,
-                    fixture_root=fixture, output=fixture / "quadlets",
-                    runner=FakeRunner(),
-                )
-                lifecycle.stage_cloud_gh_cli = mock.Mock()
-                lifecycle.verify_and_stage_product = mock.Mock()
-                lifecycle.verify_and_stage_dependency = mock.Mock()
-                lifecycle.command = mock.Mock()
-                if not accepted:
-                    with self.assertRaises(self.module.IntegrationError):
-                        lifecycle.retrieve_verify_and_stage_images()
-                    lifecycle.stage_cloud_gh_cli.assert_not_called()
-                    lifecycle.verify_and_stage_dependency.assert_not_called()
-                    lifecycle.command.assert_not_called()
-                    continue
-                lifecycle.retrieve_verify_and_stage_images()
-                self.assertIn(
-                    mock.call("caddy", "docker.io/library/caddy@sha256:" + "a" * 64),
-                    lifecycle.verify_and_stage_dependency.call_args_list,
-                )
-                build = lifecycle.command.call_args.args[0]
-                self.assertEqual(build[build.index("--file") + 1], str(containerfile))
-                self.assertIn("--pull=never", build)
-                self.assertIn("--format=docker", build)
-                self.assertNotIn("--build-arg", build)
+    def test_gateway_manifest_pin_is_pulled_without_building_an_image(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            lifecycle = self.module.IntegrationLifecycle(
+                root=ROOT, instance="contract01", port=18443,
+                fixture_root=fixture, output=fixture / "quadlets", runner=FakeRunner(),
+            )
+            lifecycle.verify_and_stage_product = mock.Mock()
+            lifecycle.verify_and_stage_dependency = mock.Mock()
+            lifecycle.command = mock.Mock()
+            lifecycle.retrieve_verify_and_stage_images()
+            lifecycle.verify_and_stage_dependency.assert_any_call(
+                "gateway", self.module.HAPROXY_IMAGE,
+            )
+            lifecycle.command.assert_not_called()
 
     def test_cloud_prepare_diagnostics_cover_every_real_image_operation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -511,9 +482,6 @@ class QuadletLifecycleContract(unittest.TestCase):
             lifecycle.anonymous_pull = mock.Mock()
             lifecycle.verify_staged_image = mock.Mock()
             lifecycle.stage_cloud_image_alias = mock.Mock()
-            lifecycle.local_image_digest = mock.Mock(
-                return_value="sha256:" + "f" * 64
-            )
             lifecycle.render_validate_and_install_units = mock.Mock()
 
             (fixture / "runtime-pair.json").write_text("{}")
@@ -545,9 +513,7 @@ class QuadletLifecycleContract(unittest.TestCase):
                     mock.call("workload-postgres-image-admission"),
                     mock.call("workload-postgres-major-admission"),
                     mock.call("workload-postgres-image-alias"),
-                    mock.call("workload-caddy-image-pull"),
-                    mock.call("workload-caddy-image-admission"),
-                    mock.call("workload-gateway-build"),
+                    mock.call("workload-gateway-image-pull"),
                     mock.call("workload-gateway-image-admission"),
                     mock.call("workload-quadlet-render-publish"),
                 ],
@@ -1007,40 +973,6 @@ class QuadletLifecycleContract(unittest.TestCase):
                     lifecycle.stage_cloud_image_alias(
                         "api", "ghcr.io/secpal/api@" + digest, digest
                     )
-
-    def test_cloud_gateway_digest_requires_a_typed_exact_repo_digest(self) -> None:
-        digest = "sha256:" + "a" * 64
-        image = "localhost/secpal-ci-gateway-0123456789ab:2.10.2"
-        exact_reference = f"localhost/secpal-ci-gateway-0123456789ab@{digest}"
-        valid = {"Digest": digest, "RepoDigests": [exact_reference]}
-        mutations = (
-            {"Digest": digest, "RepoDigests": exact_reference},
-            {"Digest": digest, "RepoDigests": []},
-            {"Digest": "", "RepoDigests": [exact_reference]},
-        )
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = Path(directory)
-            lifecycle = self.module.IntegrationLifecycle(
-                root=ROOT,
-                instance="0123456789ab",
-                port=18443,
-                fixture_root=fixture,
-                output=fixture / "quadlets",
-                runner=FakeRunner(),
-                cloud_mode=True,
-            )
-            lifecycle.captured = mock.Mock(return_value=json.dumps([valid]))
-            self.assertEqual(lifecycle.local_image_digest(image), digest)
-            for observed in mutations:
-                with self.subTest(observed=observed):
-                    lifecycle.captured = mock.Mock(
-                        return_value=json.dumps([observed])
-                    )
-                    with self.assertRaisesRegex(
-                        self.module.IntegrationError,
-                        "local gateway image has no immutable digest",
-                    ):
-                        lifecycle.local_image_digest(image)
 
     def test_cloud_fixture_rejects_a_symlinked_ancestor(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -2743,7 +2675,7 @@ class QuadletLifecycleContract(unittest.TestCase):
                 self.assertIn(f"podman network rm secpal-int-contract01-{name}", flattened)
             for name in ("secrets", "private-storage", "postgres", "global-identity-roots"):
                 self.assertIn(f"podman volume rm secpal-int-contract01-{name}", flattened)
-            self.assertIn("localhost/secpal-integration-gateway-contract01:2.10.2", flattened)
+            self.assertNotIn("podman image rm", flattened)
             self.assertNotIn("prune", flattened)
             self.assertNotIn("unrelated", flattened)
             self.assertNotRegex(flattened, r"podman (rm|network rm|volume rm) .*--all")
@@ -3126,7 +3058,7 @@ class QuadletLifecycleContract(unittest.TestCase):
                 },
             )
 
-    def test_cleanup_verifies_gateway_image_and_runtime_query_errors(self) -> None:
+    def test_cleanup_verifies_runtime_query_errors(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             lifecycle = self.module.IntegrationLifecycle(
                 root=ROOT,
@@ -3138,12 +3070,6 @@ class QuadletLifecycleContract(unittest.TestCase):
                     {
                         (
                             "podman",
-                            "image",
-                            "exists",
-                            "localhost/secpal-integration-gateway-contract01:2.10.2",
-                        ): 0,
-                        (
-                            "podman",
                             "container",
                             "exists",
                             "secpal-int-contract01-api",
@@ -3152,7 +3078,6 @@ class QuadletLifecycleContract(unittest.TestCase):
                 ),
             )
             errors = lifecycle._owned_resource_errors()
-            self.assertIn("gateway image remained", "\n".join(errors))
             self.assertIn("unable to verify container", "\n".join(errors))
             self.assertIn("unable to verify generated service unload", "\n".join(errors))
             self.assertIn("unable to verify target unload", "\n".join(errors))

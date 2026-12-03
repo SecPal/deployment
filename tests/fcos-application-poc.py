@@ -31,11 +31,11 @@ class ApplicationPoC(unittest.TestCase):
             self.assertNotIn(f"{PREFIX}-global-identity-roots.volume", units)
 
     def test_appsec_has_named_local_interfaces_and_no_application_authority(self):
-        with self.assertRaisesRegex(ValueError, "AppSec requires the HAProxy profile"):
-            build(INSTANCE, "lab.example.invalid", "10.0.0.28", appsec=True)
+        with self.assertRaisesRegex(ValueError, "AppSec requires the stack profile"):
+            build(INSTANCE, appsec=True)
         units, config = build(
             INSTANCE, "lab.example.invalid", "10.0.0.28",
-            gateway="haproxy", least_privilege=True, appsec=True,
+            appsec=True,
         )
         engine = units[f"{PREFIX}-crowdsec.container"]
         spoa = units[f"{PREFIX}-spoa.container"]
@@ -56,11 +56,8 @@ class ApplicationPoC(unittest.TestCase):
         self.assertIn("crowdsec-http-no-body unless within_inspection_limit", config)
 
     def test_haproxy_keeps_the_original_private_socket_and_split_backends(self):
-        with self.assertRaisesRegex(ValueError, "separate database authorities"):
-            build(INSTANCE, "lab.example.invalid", "10.0.0.28", gateway="haproxy")
         units, config = build(
             INSTANCE, "lab.example.invalid", "10.0.0.28", 19443, 443,
-            least_privilege=True, gateway="haproxy",
         )
         socket = units[f"{PREFIX}-gateway.socket"]
         gateway = units[f"{PREFIX}-gateway.container"]
@@ -80,7 +77,6 @@ class ApplicationPoC(unittest.TestCase):
         self.assertIn("server frontend frontend:8080", config)
         self.assertIn("server api api:8080", config)
         self.assertIn("GET uri /health/ready", config)
-        self.assertNotIn(f"{PREFIX}-caddy-data.volume", units)
         self.assertNotIn("[Install]", units[f"{PREFIX}-migrate.container"])
 
     def test_same_named_validator_is_rejected_before_execution(self):
@@ -135,7 +131,7 @@ class ApplicationPoC(unittest.TestCase):
 
     def test_separate_database_mounts_and_explicit_owner_migration(self):
         units, _ = build(
-            INSTANCE, "lab.example.invalid", "10.0.0.28", least_privilege=True
+            INSTANCE, "lab.example.invalid", "10.0.0.28"
         )
         for role in ("php-fpm", "worker-general", "worker-hash-chain", "scheduler"):
             unit = units[f"{PREFIX}-{role}.container"]
@@ -159,7 +155,7 @@ class ApplicationPoC(unittest.TestCase):
         self.assertNotIn("[Install]", migrate)
 
     def test_stack_preserves_roles_state_and_explicit_oneshots(self):
-        units, caddy = build(INSTANCE, "lab.example.invalid", "10.0.0.28", 18443)
+        units, config = build(INSTANCE, "lab.example.invalid", "10.0.0.28", 18443)
         for role in (
             "postgres",
             "api",
@@ -177,9 +173,10 @@ class ApplicationPoC(unittest.TestCase):
             for line in content.splitlines()
             if line.startswith("PublishPort=")
         ]
-        self.assertEqual(publications, ["PublishPort=10.0.0.28:18443:8443"])
-        self.assertIn("https://app.lab.example.invalid:8443", caddy)
-        self.assertIn("https://api.lab.example.invalid:8443", caddy)
+        self.assertEqual(publications, [])
+        self.assertIn("ListenStream=10.0.0.28:18443", units[f"{PREFIX}-gateway.socket"])
+        self.assertIn("app.lab.example.invalid", config)
+        self.assertIn("api.lab.example.invalid", config)
         self.assertIn(
             "SESSION_DOMAIN=.lab.example.invalid", units[f"{PREFIX}-php-fpm.container"]
         )
@@ -196,8 +193,8 @@ class ApplicationPoC(unittest.TestCase):
         )
 
     def test_restore_has_no_external_ingress_or_boot_activation(self):
-        units, caddy = build(INSTANCE)
-        self.assertIsNone(caddy)
+        units, config = build(INSTANCE)
+        self.assertIsNone(config)
         roles = {name.removeprefix(f"{PREFIX}-") for name in units}
         self.assertEqual(
             roles,

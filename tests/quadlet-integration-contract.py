@@ -26,6 +26,7 @@ from integration_runtime_contract import (
     API_DIGEST,
     API_IMAGE, PHP_FPM_IMAGE, PHP_FPM_DIGEST,
     FRONTEND_DIGEST,
+    HAPROXY_IMAGE,
     POSTGRES_FIXTURE,
     ROLE_SPECS,
     podman_version_supported as quadlet_generator_version_supported,
@@ -34,14 +35,12 @@ from integration_runtime_contract import (
 
 
 RENDERER = ROOT / "scripts" / "render-integration-quadlets.py"
-GATEWAY_CONFIG = ROOT / "config" / "quadlet" / "Caddyfile"
 ONESHOT_WRAPPER = ROOT / "scripts" / "quadlet-oneshot-entrypoint.sh"
 HARNESS = ROOT / "scripts" / "quadlet-integration.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "local-integration.yml"
 TARGET_CONFORMANCE = ROOT / "scripts" / "ci-cloud" / "target-conformance.sh"
 INSTANCE = "contract01"
 PORT = "18443"
-GATEWAY_DIGEST = "sha256:" + "a" * 64
 EXPECTED_FILES = {
     f"secpal-int-{INSTANCE}-api.container",
     f"secpal-int-{INSTANCE}-php-fpm.container",
@@ -76,21 +75,14 @@ PRODUCT_ROLES = {
 
 
 class QuadletContract(unittest.TestCase):
-    def test_gateway_image_default_preserves_canonical_role_health(self) -> None:
-        # integration_runtime_contract owns this readiness probe. The image
-        # default and explicit Quadlet settings must agree, including bounds.
-        health = ROLE_SPECS["gateway"].health
-        self.assertIsNotNone(health)
-        expected = (
-            f"HEALTHCHECK --interval={health.interval_seconds}s "
-            f"--timeout={health.timeout_seconds}s "
-            f"--start-period={health.start_period_seconds}s "
-            f"--retries={health.retries} CMD {health.command}"
-        )
-        containerfile = ROOT / "containers/phase-b-gateway/Containerfile"
-        checks = [line for line in containerfile.read_text().splitlines()
-                  if line.startswith("HEALTHCHECK")]
-        self.assertEqual(checks, [expected])
+    def test_gateway_uses_the_admitted_haproxy_image_and_quadlet_readiness(self) -> None:
+        self.run_renderer(check=True)
+        gateway = (self.output / f"secpal-int-{INSTANCE}-gateway.container").read_text()
+        self.assertIn("Image=docker.io/library/haproxy@sha256:", gateway)
+        self.assertIn("User=99\n", gateway)
+        self.assertIn("Notify=healthy\n", gateway)
+        self.assertIn("HealthOnFailure=kill\n", gateway)
+        self.assertIn("PublishPort=127.0.0.1:", gateway)
 
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix="secpal-quadlet-test.")
@@ -254,7 +246,7 @@ class QuadletContract(unittest.TestCase):
 
     def render_cloud(self) -> dict[str, str]:
         result = self.run_renderer(
-            "--cloud-gateway-digest", GATEWAY_DIGEST, check=True
+            "--cloud", check=True
         )
         self.assertEqual(result.stdout, "")
         return {
@@ -331,9 +323,7 @@ class QuadletContract(unittest.TestCase):
             "scheduler": php_reference,
             "frontend": frontend_reference,
             "postgres": f"localhost/secpal-ci-postgres@{postgres_digest}",
-            "gateway": (
-                f"localhost/secpal-ci-gateway-{INSTANCE}@{GATEWAY_DIGEST}"
-            ),
+            "gateway": HAPROXY_IMAGE,
         }
         for role, image in expected.items():
             with self.subTest(role=role):
@@ -342,9 +332,8 @@ class QuadletContract(unittest.TestCase):
                 repository, separator, digest = image.partition("@")
                 self.assertEqual(separator, "@")
                 self.assertNotIn(":", repository)
-                self.assertRegex(
-                    repository, r"^localhost/secpal-ci-[a-z0-9-]+$"
-                )
+                if role != "gateway":
+                    self.assertRegex(repository, r"^localhost/secpal-ci-[a-z0-9-]+$")
                 self.assertRegex(digest, r"^sha256:[0-9a-f]{64}$")
         api = units[f"secpal-int-{INSTANCE}-api.container"]
         self.assertIn(
@@ -367,19 +356,6 @@ class QuadletContract(unittest.TestCase):
                 unit = units[f"secpal-int-{INSTANCE}-{role}.container"]
                 self.assertIn("PodmanArgs=--rm=false\n", unit)
                 self.assertIn("quadlet-oneshot-entrypoint.sh", unit)
-
-    def test_cloud_renderer_rejects_non_digest_gateway_identity(self) -> None:
-        for value in (
-            "latest",
-            "sha256:" + "a" * 63,
-            "sha256:" + "A" * 64,
-            "sha256:" + "a" * 64 + "\nPodmanArgs=--privileged",
-        ):
-            with self.subTest(value=value):
-                result = self.run_renderer(
-                    "--cloud-gateway-digest", value, check=False
-                )
-                self.assertNotEqual(result.returncode, 0)
 
     def test_cloud_target_phases_delegate_only_to_the_fixed_harness_modes(self) -> None:
         target = TARGET_CONFORMANCE.read_text(encoding="utf-8")
@@ -415,7 +391,6 @@ class QuadletContract(unittest.TestCase):
     def test_complete_native_unit_set_and_security_contract(self) -> None:
         self.assertIn('"catatonit",', HARNESS.read_text(encoding="utf-8"))
         self.assertIn('"du",', HARNESS.read_text(encoding="utf-8"))
-        self.assertIn('"--force-rm=true",', HARNESS.read_text(encoding="utf-8"))
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("podman crun catatonit netavark", workflow)
         self.assertIn("command -v catatonit", workflow)
@@ -434,10 +409,6 @@ class QuadletContract(unittest.TestCase):
         self.assertIn(
             "sleep 1",
             ONESHOT_WRAPPER.read_text(encoding="utf-8"),
-        )
-        self.assertIn(
-            "auto_https disable_redirects",
-            GATEWAY_CONFIG.read_text(encoding="utf-8"),
         )
         units = self.render()
         self.assertEqual(set(units), EXPECTED_FILES)
@@ -503,7 +474,7 @@ class QuadletContract(unittest.TestCase):
             "api": "10001",
             "php-fpm": "10001",
             "frontend": "101",
-            "gateway": "10003",
+            "gateway": "99",
             "migrate": "10001",
             "postgres": "999",
             "scheduler": "10001",
@@ -517,7 +488,7 @@ class QuadletContract(unittest.TestCase):
         gateway = units[f"secpal-int-{INSTANCE}-gateway.container"]
         self.assertEqual(gateway.count("PublishPort="), 1)
         self.assertIn(f"PublishPort=127.0.0.1:{PORT}:8443", gateway)
-        self.assertIn("AddHost=app.secpal.example.invalid:127.0.0.1", gateway)
+        self.assertIn('Entrypoint=["/usr/local/sbin/haproxy"]', gateway)
         for name, text in containers.items():
             if name != f"secpal-int-{INSTANCE}-gateway.container":
                 self.assertNotIn("PublishPort=", text)
@@ -646,7 +617,7 @@ class QuadletContract(unittest.TestCase):
             units[f"secpal-int-{INSTANCE}-frontend.container"],
         )
         self.assertIn(
-            "HealthCmd=wget --no-check-certificate -q -T 3 -O /dev/null https://app.secpal.example.invalid:8443/health/live",
+            "HealthCmd=/bin/bash /run/secpal/gateway-health.sh",
             units[f"secpal-int-{INSTANCE}-gateway.container"],
         )
         for role in ("secrets-init", "migrate"):

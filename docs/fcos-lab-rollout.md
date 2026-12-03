@@ -562,7 +562,10 @@ install -m 0600 scripts/fcos_lab_rollout.py scripts/fcos-lab-release-paths.txt \
   scripts/fetch-oci-attestation.py scripts/integration_runtime_contract.py \
   scripts/image_attestation_runtime.py scripts/fcos-lab-gh-binary-sha256.txt "$rollout_lib/"
 git clone --no-checkout https://github.com/SecPal/.github.git "$rollout_lib/governance"
-policy=56c9ccc92c206edfaaf64c4b7ba99d02e4a64189
+policy=$(python3 -I -c '
+import runpy
+print(runpy.run_path("scripts/fcos_lab_rollout_adapter.py")["COMPONENT_POLICY_REVISION"])
+')
 git -C "$rollout_lib/governance" checkout --detach "$policy"
 test "$(git -C "$rollout_lib/governance" rev-parse HEAD)" = "$policy"
 test -z "$(git -C "$rollout_lib/governance" status --porcelain --untracked-files=all)"
@@ -575,6 +578,14 @@ install -m 0644 config/quadlet/fcos-lab-rollout/secpal-fcos-lab-rollout.{service
 ssh-keygen -q -t ed25519 -N "" -f "$rollout_config/rollout_ed25519"
 systemctl --user daemon-reload
 ```
+
+For an existing Lab or public reference installation, stage the reviewed
+adapter, its exact detached governance checkout and matching Python
+dependencies as a unit. Before switching, run `component_policy()` with the
+staged adapter in isolated Python and verify the clean checkout, policy and
+reviewed VEX load. The Lab also loads the reevaluation engine from that checkout.
+After switching under the existing operator lock, read back the installed
+revision and policy load before retiring the previous checkout.
 
 Use the official GitHub CLI executable selected by
 `scripts/image_attestation_runtime.py` and its pinned archive checksum.

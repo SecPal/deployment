@@ -199,6 +199,34 @@ backend secpal_{role}
     return rules
 
 
+def fixture_tls_listener() -> str:
+    return (
+        "resolvers podman\n"
+        "    parse-resolv-conf\n"
+        "    hold valid 1s\n\n"
+        "frontend secpal_viewer\n"
+        '    bind "$SECPAL_TLS_SOCKET" ssl crt /run/secpal-viewer/viewer.pem strict-sni ssl-min-ver TLSv1.2 alpn h2,http/1.1\n'
+    )
+
+
+def fixture_routing_sections(routing: Routing, https_port: int, *,
+                             inspection_rules: tuple[str, ...] = ()) -> str:
+    return routing_sections(
+        routing,
+        fixture_network=True,
+        fixture_https_port=https_port,
+        normalize_http2=True,
+        inspection_rules=inspection_rules,
+        identity_rules=(
+            "http-request set-header X-Forwarded-For %[src]",
+            "http-request set-header X-Forwarded-Proto https",
+            f"http-request set-header X-Forwarded-Port {https_port}",
+            "http-request set-header X-Forwarded-Host %[req.hdr(host)]",
+            "http-request set-header X-Request-ID %[unique-id]",
+        ),
+    )
+
+
 def runtime_preamble(*, direct_tcp_peer: bool = False) -> str:
     """Reviewed shared runtime directives; no listener or identity selection."""
     text = '''# SPDX-FileCopyrightText: 2026 SecPal Contributors

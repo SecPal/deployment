@@ -35,6 +35,7 @@ API_DIGEST = "sha256:d801509d2c7cb4d5ab78314484560b19261548395c71361cf1d7f3edcaf
 PHP_FPM_DIGEST = "sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e"
 FRONTEND_DIGEST = "sha256:6954ee63a157b15d36c64ba6e6b679ae5afed476c9f4325e8430338c049234b9"
 POSTGRES_DIGEST = "sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af"
+HAPROXY_DIGEST = "sha256:5ddf08c89c95a311f4bfb761d74016597fdca76ecfcdf169ed1bab117f3da1ea"
 CHECKOUT = Path("/home/secpal-ci/deployment-target")
 QUADLET_ROOT = Path("/etc/containers/systemd/users/20000")
 SYSTEMD_ROOT = Path("/etc/systemd/user")
@@ -359,14 +360,17 @@ ROLE_CONTRACTS = MappingProxyType({
         (101, 101), networks=("edge",), tmpfs=(("/tmp", 32, "0700", True),)
     ),
     "gateway": RoleContract(
-        (10003, 10003),
+        (99, 99),
         networks=("edge",),
-        binds=(("Caddyfile", "/etc/caddy/Caddyfile"),),
-        tmpfs=(
-            ("/tmp", 16, "0700", True),
-            ("/config", 16, "0700", True),
-            ("/data", 32, "0700", True),
+        binds=(
+            ("haproxy.cfg", "/usr/local/etc/haproxy/haproxy.cfg"),
+            ("viewer.pem", "/run/secpal-viewer/viewer.pem"),
+            ("integration-gateway-health.sh", "/run/secpal/gateway-health.sh"),
         ),
+        tmpfs=(("/tmp", 16, "0700", True),),
+        entrypoint=("/usr/local/sbin/haproxy",),
+        command=("-W", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"),
+        healthcheck=("CMD-SHELL", "/bin/bash /run/secpal/gateway-health.sh"),
     ),
 })
 BASELINE_OBSERVATION_FIELDS = frozenset(
@@ -690,7 +694,6 @@ def expected_gateway_port(instance: str) -> int:
 
 
 def expected_image_identity(
-    instance: str,
     role: str,
     container: object,
     installed_reference: object,
@@ -706,12 +709,14 @@ def expected_image_identity(
         "api": f"localhost/secpal-ci-api@{API_DIGEST}",
         "postgres": f"localhost/secpal-ci-postgres@{POSTGRES_DIGEST}",
         "frontend": f"localhost/secpal-ci-frontend@{FRONTEND_DIGEST}",
+        "gateway": f"docker.io/library/haproxy@{HAPROXY_DIGEST}",
     }
     exact_digests = {
         **{name: PHP_FPM_DIGEST for name in api_roles},
         "api": API_DIGEST,
         "postgres": POSTGRES_DIGEST,
         "frontend": FRONTEND_DIGEST,
+        "gateway": HAPROXY_DIGEST,
     }
     image_id = container.get("image_id")
     image_digest = container.get("image_digest")
@@ -720,13 +725,6 @@ def expected_image_identity(
         return False
     if re.fullmatch(r"sha256:[0-9a-f]{64}", str(image_id)) is None:
         return False
-    if role == "gateway":
-        return (
-            re.fullmatch(r"sha256:[0-9a-f]{64}", str(image_digest))
-            is not None
-            and image_reference
-            == f"localhost/secpal-ci-gateway-{instance}@{image_digest}"
-        )
     return (
         image_reference == exact_references.get(role)
         and image_digest == exact_digests.get(role)
