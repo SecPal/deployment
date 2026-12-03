@@ -307,6 +307,11 @@ leave the candidate ineligible. The guest also continues to snapshot
 ownership and grants for drift detection; the cross-host rehearsal must
 check those permissions explicitly.
 
+Before stopping any service, the guest checks the exact predecessor
+qualification for releases that require rollback. An expired qualification
+halts that switch. Releases with a reviewed forward-only recovery path
+express that decision with `rollback: null` in their compatibility record.
+
 Activation stops API HTTP, the workers, scheduler and FPM before updating
 their image references. It starts FPM before API HTTP and the background
 units. For a qualified migration the guest stops those roles, rechecks the
