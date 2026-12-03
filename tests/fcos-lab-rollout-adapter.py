@@ -27,6 +27,76 @@ SOURCE = "7" * 40
 
 
 class AdapterContract(unittest.TestCase):
+    def test_guest_rollback_refresh_binds_the_retained_and_installed_native_subjects(self):
+        from fcos_lab_rollout_adapter import API_ARCHIVE, qualify_guest_rollback
+
+        indexes = {"nginx": "sha256:" + "f" * 64, "php-fpm": "sha256:" + "e" * 64}
+        results = {role: {} for role in indexes}
+        images = {role: {"candidate_index_digest": index, "platforms": []} for role, index in indexes.items()}
+        installed = {}
+        for role, guest_key in (("nginx", "nginx"), ("php-fpm", "fpm")):
+            for platform in ("linux/amd64", "linux/arm64"):
+                identity = "sha256:" + hashlib.sha256(f"{role}/{platform}".encode()).hexdigest()
+                result = {"subject": {"platform": platform, "oci_digest": identity},
+                          "syft": {"spdx_digest": identity}, "evaluated_at": "original",
+                          "evidence_health": {"state": "HEALTHY"}, "gate_state": "CLEAN", "findings": []}
+                canonical = json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+                images[role]["platforms"].append({
+                    "subject": {"platform": platform, "manifest_digest": identity, "config_digest": identity},
+                    "policy_sha256": "sha256:" + hashlib.sha256(canonical).hexdigest(),
+                    "sbom_sha256": identity,
+                })
+                results[role][platform] = result
+                if platform == "linux/amd64":
+                    installed[guest_key] = {"ref": "ghcr.io/secpal/api@" + identity,
+                                            "config": identity.removeprefix("sha256:")}
+        receipt = json.dumps({
+            "schema_version": "1.0.0", "images": images, "qualification": "SUCCEEDED",
+            "source": {"repository": "https://github.com/SecPal/api", "commit": SOURCE, "tree": "a" * 40},
+            "published": False, "generated_at": "original",
+        })
+        pair = "sha256:" + hashlib.sha256(receipt.encode()).hexdigest()
+        installed["pair"] = pair
+        old = Backend(SOURCE, indexes["nginx"], indexes["php-fpm"], pair, "2000-01-01T00:00:00Z", None, API_ARCHIVE)
+        original = {(role, platform): result for role, platforms in results.items() for platform, result in platforms.items()}
+        current = {key: dict(result) for key, result in original.items()}
+        protected_head = Release("9" * 40, NEW.fingerprint)
+        observed_at = "2026-12-03T14:00:00+00:00"
+
+        def source_release(_repo, revision):
+            return {NEW.revision: NEW, protected_head.revision: protected_head}[revision]
+
+        with (patch("fcos_lab_rollout_adapter.git", return_value=protected_head.revision.encode()),
+              patch("fcos_lab_rollout_adapter.source_release", side_effect=source_release),
+              patch("fcos_lab_rollout_adapter.Backend.from_source", return_value=old),
+              patch("fcos_lab_rollout_adapter.protected_evaluations", return_value=current) as published,
+              patch("fcos_lab_rollout_adapter.component_policy") as policy):
+            policy.return_value = (policy, {}, [])
+            policy.evaluate.side_effect = lambda value, *_args, **_kwargs: value
+            history = {"receipt": receipt, "results": results}
+
+            def qualify():
+                qualify_guest_rollback(Path("/isolated"), OLD.revision, NEW.revision, "linux/amd64", history,
+                                       {"backend": installed}, observed_at=observed_at)
+
+            qualify()
+            published.assert_called_with(Path("/isolated"), protected_head, "api", original.keys(), "installed")
+            self.assertEqual(policy.evaluate.call_count, 4)
+            self.assertTrue(all(call.args[0]["evaluated_at"] == observed_at for call in policy.evaluate.call_args_list))
+
+            key = ("php-fpm", "linux/arm64")
+            current[key]["evidence_health"] = {"state": "INCOMPLETE"}
+            with self.assertRaisesRegex(ValueError, "security qualification could not be refreshed"):
+                qualify()
+            current[key] = original[key]
+
+            installed["nginx"]["config"] = DIGEST.removeprefix("sha256:")
+            with self.assertRaisesRegex(ValueError, "installed native image"):
+                qualify()
+            history["receipt"] += "\n"
+            with self.assertRaisesRegex(ValueError, "installed pair"):
+                qualify()
+
     def test_api_hotfix_ref_is_bound_to_one_exact_source_and_never_used_for_frontend(self):
         from fcos_lab_rollout_adapter import HOTFIX_BASELINE, api_ancestry_source, publisher_branch, verify_attestation
 
@@ -934,38 +1004,46 @@ class GuestContract(unittest.TestCase):
         import io
         from fcos_lab_rollout_adapter import Backend, write_backend_archive_request
 
-        command = ('source "$1"; scratch=$2; host=cx23; platform=linux/amd64; '
-                   'read_request && decode_backend_evidence pair bundle source && receive_archived_backend')
+        command = (
+            'source "$1"; scratch=$2; host=cx23; platform=linux/amd64; names=(pair bundle source); '
+            'read_request && { [[ $request_transport != "oci-archive-v1 rollback" ]] || '
+            'names+=(old-pair old-bundle old-policy); } && '
+            'decode_backend_evidence "${names[@]}" && receive_archived_backend'
+        )
         names = ("unpublished-runtime-pair.json", "bundle.jsonl", "source-security.json")
         data = (b"image\x00one\n", b"image\x00two\r\n")
         candidate = Backend(SOURCE, DIGEST, DIGEST, DIGEST, "2040-01-01T00:00:00Z", None)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in names:
-                (root / name).write_text(name)
+            history = tuple(root / name for name in ("old-pair", "old-bundle", "old-policy"))
+            for path in (*(root / name for name in names), *history):
+                path.write_text(path.name)
             paths = tuple(root / role for role in ("nginx.tar", "fpm.tar"))
             for path, content in zip(paths, data, strict=True):
                 path.write_bytes(content)
-            stream = io.BytesIO()
-            write_backend_archive_request(
-                stream, "cx23", "linux/amd64", NEW, OLD, candidate, root, paths,
-            )
-            wire = stream.getvalue()
-            for case, message in (
-                ("accepted", wire), ("truncated", wire[:-1]), ("trailing", wire + b"X"),
-                ("wrong-operation", wire.replace(b"prepare cx23", b"activate cx23", 1)),
-                ("oversize", wire.replace(f"{len(data[0])} {len(data[1])}\n".encode(),
-                                          b"150000001 12\n", 1)),
-            ):
-                with self.subTest(case=case):
-                    scratch = root / case
-                    scratch.mkdir()
-                    checked = subprocess.run(["bash", "-c", command, "test", self.guest, scratch],
-                                             input=message, capture_output=True, check=False)
-                    self.assertEqual(checked.returncode == 0, case == "accepted", checked.stderr)
-                    if case == "accepted":
-                        for image, content in zip(paths, data, strict=True):
-                            self.assertEqual((scratch / image.name).read_bytes(), content)
+            for label, proof in (("current", ()), ("expired", history)):
+                stream = io.BytesIO()
+                write_backend_archive_request(
+                    stream, "cx23", "linux/amd64", NEW, OLD, candidate, root, paths, history=proof,
+                )
+                wire = stream.getvalue()
+                for case, message in (
+                    ("accepted", wire), ("truncated", wire[:-1]), ("trailing", wire + b"X"),
+                    ("wrong-operation", wire.replace(b"prepare cx23", b"activate cx23", 1)),
+                    ("oversize", wire.replace(f"{len(data[0])} {len(data[1])}\n".encode(),
+                                              b"150000001 12\n", 1)),
+                ):
+                    with self.subTest(label=label, case=case):
+                        scratch = root / (label + "-" + case)
+                        scratch.mkdir()
+                        checked = subprocess.run(["bash", "-c", command, "test", self.guest, scratch],
+                                                 input=message, capture_output=True, check=False)
+                        self.assertEqual(checked.returncode == 0, case == "accepted", checked.stderr)
+                        if case == "accepted":
+                            for image, content in zip(paths, data, strict=True):
+                                self.assertEqual((scratch / image.name).read_bytes(), content)
+                            for path in proof:
+                                self.assertEqual((scratch / path.name).read_bytes(), path.read_bytes())
 
     def test_backend_database_change_fails_admission(self):
         command = ('source "$1"; current=$2; '
@@ -1036,6 +1114,29 @@ class GuestContract(unittest.TestCase):
                                      f"{expiry}-01-01T00:00:00Z"],
                                     capture_output=True, check=False)
             self.assertEqual(result.returncode == 0, admitted)
+
+    def test_expired_backend_rollback_requires_guest_verified_evidence(self):
+        command = r"""
+            source "$1"
+            test_expiry=$3
+            backend_field() { printf '%s\n' "$test_expiry"; }
+            verify_backend_rollback_refresh() {
+                [[ $2 == previous && $(jq -er .history <<< "$1") == admitted ]]
+            }
+            backend_rollback_admitted "$2" previous
+        """
+        for record, year, expected in (
+            ({"rollback": True, "history": "admitted"}, 2000, True),
+            ({"rollback": True, "history": "changed"}, 2000, False),
+            ({"rollback": False, "history": "admitted"}, 2000, False),
+            ({"rollback": True}, 2100, True),
+        ):
+            with self.subTest(record=record, year=year):
+                result = subprocess.run(
+                    ["bash", "-c", command, "test", self.guest, json.dumps(record), f"{year}-01-01T00:00:00Z"],
+                    check=False, capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, expected)
 
     def test_backend_activation_checks_promised_rollback_before_switching(self):
         source = self.guest.read_text()

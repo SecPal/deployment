@@ -244,37 +244,13 @@ def compatible(repo, release, before, after, database):
     return migration
 
 
-def rollback_findings(result):
-    """Compare exact relevant observations independently of scan run timestamps."""
-    return {
-        json.dumps({
-            "identity": finding["identity"],
-            "disposition": finding["disposition"],
-            "observations": sorted(json.dumps({
-                key: value for key, value in observation.items() if key not in {"observed_at", "scanner_run_id"}
-            }, sort_keys=True) for observation in finding["observations"]),
-        }, sort_keys=True)
-        for finding in result["findings"]
-        if finding["disposition"] != "VEX_ACCEPTED"
-    }
-
-
 def qualify_api_rollback(before, evidence, qualification, observed_at, *, comparison=None):
     if observed_at < datetime.fromisoformat(before.expires):
         return
-    # The protected comparison renews scanner evidence for the installed subject.
-    # The old signed receipt binds its previously qualified policy results.
     if comparison is None:
         comparison = publisher.admit_component_update(**evidence, observed_at=observed_at.isoformat())
-    historical = publisher.historical_api_policy(qualification)
-    if comparison.keys() != historical.keys():
-        raise ValueError("incomplete historical API rollback platforms")
-    for key, lane in comparison.items():
-        fresh, old = lane["predecessor"], historical[key]
-        if (fresh["subject"] != old["subject"] or fresh["syft"] != old["syft"]
-                or fresh["gate_state"] not in {"CLEAN", "REVIEW_REQUIRED"}
-                or rollback_findings(fresh) - rollback_findings(old)):
-            raise ValueError("predecessor API rollback security qualification could not be refreshed")
+    publisher.validate_api_rollback_risk(
+        {key: lane["predecessor"] for key, lane in comparison.items()}, publisher.historical_api_policy(qualification))
 
 
 def validate_enrollment(config):
