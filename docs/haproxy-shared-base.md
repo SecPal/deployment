@@ -214,7 +214,7 @@ exception, container runtime authority or namespace escape. Stock binary,
 configuration and runtime labels must be observed on the actual host, not
 inferred from repository text.
 
-## Evidence and remaining qualification
+## Local validation
 
 Focused source validation:
 
@@ -236,84 +236,7 @@ qualification. Configuration callbacks cannot substitute for installed-service
 reload evidence. Contract tests separately reject wrong ports, container
 addresses, sockets/APIs, arbitrary extensions and identity/TLS/secret inputs.
 
-The workspace binary supplies local execution evidence only. Its host is not
-qualified: its non-Rocky repository and broad rootless-network boolean were
-not changed. The seven local binary cases were run in an isolated unprivileged
-network namespace because unrelated workloads occupied the fixed backend ports.
-That local test is distinct from the installed reference-host qualification.
-
-On 2026-10-11, the operator-authorized disposable Hetzner CX23, CAX21 and CX33
-servers were independently rebuilt in place, authenticated with fresh SSH host
-keys through the provider console, and qualified on Rocky Linux 10.2. The
-[historical observation record](evidence/haproxy-rocky-reference.json) retains
-exact resource/image/action identities, installed signed package provenance,
-runtime source hashes, real process domains/UIDs, negative security outcomes,
-recreation, reload and last-known-good observations. Raw observations and exact
-public controller inputs remain retained in the original qualification workspace.
-The record is evidence, not a desired configuration or live-state input.
-
-| Host  | Resource ID | Architecture | Image ID  | Rebuild action  |
-| ----- | ----------- | ------------ | --------- | --------------- |
-| CX23  | 163965414   | x86_64       | 245249370 | 660832265333033 |
-| CAX21 | 169716995   | aarch64      | 245249744 | 660849445245896 |
-| CX33  | 163717938   | x86_64       | 245249370 | 660849445254580 |
-
-Each host independently demonstrated Enforcing SELinux after reboot, rootless
-Quadlet execution with correlated cross-MCS denial, disabled runtime sockets,
-Issue #101's exact effective SELinux/nftables policy, unrelated-UID and non-loopback
-ingress denial, confined root-master/dedicated-worker operation and startup
-refusal when the required transition was disabled. The same fixed public
-bootstrap input was exercised on both x86_64 servers; architecture-correct
-package and image inputs were separately exercised on ARM64. This proves
-provider **REBUILD**, not fresh provider-resource **CREATE** or repeated rebuild
-of every individual server. Server/IP identities and unrelated cloud resources
-were preserved; no cloud Volumes, snapshots, backups or networks were deleted.
-
-The product fixture used accepted pinned API/frontend images and an actual
-rootless disposable PostgreSQL 18.6 dependency, real migrations, one synthetic
-tenant and the scheduler heartbeat. API `/health/live` remained distinct from
-`/health/ready`; missing readiness dependencies were not bypassed. The fixture's
-ephemeral tenant key file used the pinned API's required 0600 mode with read-only
-consumer delivery. This is bounded test preparation, not native PostgreSQL #81,
-production construction #92, Host Enrollment #241 or Deployment Activation #100.
-No production secret or customer data was used.
-
-Actual installed HAProxy processing proved distinct private test origins,
-health exclusion and recovery across real rootless frontend/API recreation,
-malformed requests, methods, header/target bounds and the request-header timeout.
-Synthetic requests observed on the real backend socket proved forwarding-header
-removal; actual journal output excluded synthetic credential, cookie, URI/query,
-body and caller-ID markers while retaining bounded routing/rejection diagnostics.
-Invalid candidates preserved the serving generation. Valid reload preserved the
-master, admitted the exact new worker/fingerprint and completed an in-flight
-request. A deliberately blocked administrator serving witness caused a failed
-reload and bounded restoration; uninterrupted allowed frontend samples and the
-restored accepted fingerprint were observed. Withdrawing #101's policy stopped
-the products and proxy; restoring it recovered genuine API readiness and routing.
-Temporary packet-capture, ingress and restrictive firewall probes were cleaned.
-
-The pilot uncovered real installed-host defects that source fixtures missed:
-the public backend barrier inherited root-only directory access, `NoNewPrivileges`
-suppressed the stock HAProxy domain transition, the private runtime directory
-needed its stock label, and the root master needed permission to signal its
-workers. The small corrections above retain confinement and narrow backend
-permissions. A startup serving/domain witness now rejects an unconfined process.
-
-The private test listener was `127.0.0.1:8080` with synthetic `.example.invalid`
-origins. No DNS/TLS or public Viewer identity for `app.secpal.dev` or
-`api.secpal.dev` was configured. GCP #294 remains explicitly deferred; no GCP,
-multi-provider, Managed Production, HA or customer-production acceptance is
-granted. #248 may consume the tested shared base and host observations within
-this scope. #220 and certificate/auth consumers remain separate deliveries.
-
-## Qualification composition and administrator witness
-
-The existing #101 package-unit qualification is an isolated clean-host
-experiment **before** installation of any shared-base/listener drop-in. It now
-rejects installed or cached shared drop-ins before fixture mutation. Its
-temporary `/etc/haproxy/haproxy.cfg` and statistics socket never substitute for
-qualification of the installed #219 service. The reference evidence exercises
-that installed service and consumes #101's effective policy directly.
+## Administrator witness
 
 The root master retains only its existing four runtime capabilities; dedicated
 workers retain none. Exact worker executable inspection requires Linux's
@@ -333,13 +256,3 @@ and the worker PID used for bounded serving proof. It conveys no client identity
 credential, application data or authority. Later listener/identity owners must
 review their complete composition, including its exact configuration admission;
 this base does not claim their future extended bytes already pass its renderer.
-
-`validate-haproxy-reference.py` consumes the canonical evidence-architecture
-owner. It admits the historical record through a bounded closed JSON Schema and
-binds the recorded runtime payloads to its exact reviewed target SHA through
-independently authenticated immutable schema expectations. Admission also
-compares the corrected installed payloads to the current repository files. It
-works in shallow checkouts without a historical Git object or network lookup.
-It cannot obtain host/provider authority or manufacture new host observations.
-The record remains historical evidence; later corrected source requires its own
-installed execution proof before acceptance.

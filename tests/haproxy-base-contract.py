@@ -261,36 +261,5 @@ class ContractTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'admit-haproxy-executable'):
                 helper.process_identity(12345)
 
-    def test_reference_evidence_is_closed_and_delivery_bound(self):
-        import importlib.util
-        import copy
-        import json
-        spec = importlib.util.spec_from_file_location('haproxy_evidence', ROOT / 'scripts/validate-haproxy-reference.py')
-        evidence = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(evidence)
-        document = json.loads((ROOT / 'docs/evidence/haproxy-rocky-reference.json').read_text())
-        evidence.admit(document, ROOT)
-        for key, value in (('unknown', True), ('target_sha', '0' * 40), ('delivery_issue', 220)):
-            changed = copy.deepcopy(document)
-            changed[key] = value
-            with self.assertRaises(ValueError):
-                evidence.admit(changed, ROOT)
-        changed = copy.deepcopy(document)
-        changed['hosts'][0]['unknown'] = True
-        with self.assertRaises(ValueError):
-            evidence.admit(changed, ROOT)
-
-    def test_reference_admission_does_not_require_historical_git_objects(self):
-        import importlib.util
-        import json
-        from unittest import mock
-        spec = importlib.util.spec_from_file_location('portable_haproxy_evidence', ROOT / 'scripts/validate-haproxy-reference.py')
-        evidence = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(evidence)
-        document = json.loads((ROOT / 'docs/evidence/haproxy-rocky-reference.json').read_text())
-        with mock.patch('subprocess.run', side_effect=AssertionError('historical Git object dependency')):
-            evidence.admit(document, ROOT)
-
-
 if __name__ == '__main__':
     unittest.main()
