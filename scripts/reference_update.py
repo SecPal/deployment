@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -167,9 +168,33 @@ def signed_runtime(target, work, *, current):
             _, run_id, attempt, children, _, root = result
             yield children, run_id, attempt, root
     else:
-        with publisher.verified_backend_archive(work, gh=GH, current=current) as result:
+        retained = api_qualification_path(work) if not current else None
+        if retained is not None and not os.path.lexists(retained):
+            retained = None
+        with publisher.verified_backend_archive(work, gh=GH, current=current, retained=retained) as result:
             _, run_id, attempt, children, pair, _, root = result
+            if publisher.api_receipt_invocation(pair) != (run_id, attempt):
+                raise ValueError("reference API receipt differs from the verified publisher attempt")
             yield children, run_id, publisher.api_native_attempt(pair, NATIVE, attempt), root
+
+
+def api_qualification_path(work):
+    if not re.fullmatch(publisher.DIGEST, work.pair):
+        raise ValueError("invalid reference API receipt")
+    return STATE / ("api-qualification-" + work.pair.removeprefix("sha256:"))
+
+
+def retain_api_qualification(work, root):
+    destination = api_qualification_path(work)
+    if os.path.lexists(destination):
+        publisher.retained_directory(destination)
+        return
+    with tempfile.TemporaryDirectory(dir=STATE, prefix=".api-qualification-") as directory:
+        staged = Path(directory) / "evidence"
+        staged.mkdir(mode=0o700)
+        shutil.copytree(root / "qualification", staged / "qualification")
+        publisher.retained_directory(staged)
+        staged.rename(destination)
 
 
 def binds(target, active, value, children):
@@ -219,6 +244,39 @@ def compatible(repo, release, before, after, database):
     return migration
 
 
+def rollback_findings(result):
+    """Compare exact relevant observations independently of scan run timestamps."""
+    return {
+        json.dumps({
+            "identity": finding["identity"],
+            "disposition": finding["disposition"],
+            "observations": sorted(json.dumps({
+                key: value for key, value in observation.items() if key not in {"observed_at", "scanner_run_id"}
+            }, sort_keys=True) for observation in finding["observations"]),
+        }, sort_keys=True)
+        for finding in result["findings"]
+        if finding["disposition"] != "VEX_ACCEPTED"
+    }
+
+
+def qualify_api_rollback(before, evidence, qualification, observed_at, *, comparison=None):
+    if observed_at < datetime.fromisoformat(before.expires):
+        return
+    # The protected comparison renews scanner evidence for the installed subject.
+    # The old signed receipt binds its previously qualified policy results.
+    if comparison is None:
+        comparison = publisher.admit_component_update(**evidence, observed_at=observed_at.isoformat())
+    historical = publisher.historical_api_policy(qualification)
+    if comparison.keys() != historical.keys():
+        raise ValueError("incomplete historical API rollback platforms")
+    for key, lane in comparison.items():
+        fresh, old = lane["predecessor"], historical[key]
+        if (fresh["subject"] != old["subject"] or fresh["syft"] != old["syft"]
+                or fresh["gate_state"] not in {"CLEAN", "REVIEW_REQUIRED"}
+                or rollback_findings(fresh) - rollback_findings(old)):
+            raise ValueError("predecessor API rollback security qualification could not be refreshed")
+
+
 def validate_enrollment(config):
     if (set(config) != {"baseline", "exposure", "data_class"} or
             config["data_class"] != "secpal-owned-synthetic" or
@@ -250,10 +308,17 @@ def lane(repo, latest, target, baseline, posture, progress):
         raise ValueError("root-enrolled public exposure differs")
     with ExitStack() as stack:
         old_children = None
-        if previous["runtime"] is None:
+        old_root = None
+        # Preserve the already authenticated qualification before Actions
+        # expires it. Existing enrollments need this read only once.
+        retain_predecessor = target == "api" and not os.path.lexists(api_qualification_path(before))
+        if previous["runtime"] is None or retain_predecessor:
             progress[0] = "publisher"
-            old_children = stack.enter_context(signed_runtime(target, before, current=False))[0]
+            old_children, _, _, old_root = stack.enter_context(signed_runtime(target, before, current=False))
             binds(target, active, before, old_children)
+            if retain_predecessor:
+                retain_api_qualification(before, old_root)
+        if previous["runtime"] is None:
             record(saved, {"revision": accepted.revision, "runtime": serialized})
         if planned_change(pin(before), pin(desired)) is None:
             print(f"reference-update.{target}: already current ({before.source[:12]})", flush=True)
@@ -267,8 +332,9 @@ def lane(repo, latest, target, baseline, posture, progress):
         if relationship["status"] != "ahead":
             raise ValueError("reference candidate does not advance the accepted source")
         if old_children is None:
-            old_children = stack.enter_context(signed_runtime(target, before, current=False))[0]
+            old_children, _, _, old_root = stack.enter_context(signed_runtime(target, before, current=False))
             binds(target, active, before, old_children)
+        old_material = old_root or (api_qualification_path(before) if target == "api" else None)
         children, publisher_run, attempt, native_root = stack.enter_context(signed_runtime(target, desired, current=True))
         # Rootless Podman enters its existing mount namespace during import.
         # Only the verified OCI tar is staged outside the service's private tmp.
@@ -303,9 +369,10 @@ def lane(repo, latest, target, baseline, posture, progress):
         def now():
             return datetime.now(timezone.utc)
 
-        def rollback_allowed():
-            if target == "api" and now() >= datetime.fromisoformat(before.expires):
-                raise ValueError("predecessor API rollback qualification expired")
+        def rollback_allowed(*, observed_at=None, comparison=None):
+            if target == "api":
+                qualify_api_rollback(before, evidence, old_material / "qualification", observed_at or now(),
+                                     comparison=comparison)
             if target == "api" and postgres_facts() not in (database, expected):
                 raise ValueError("reference rollback database differs from both qualified states")
             if migration is not None and not migration_login_disabled():
@@ -321,14 +388,17 @@ def lane(repo, latest, target, baseline, posture, progress):
                 raise ValueError("protected source advanced before reference activation")
             public_accept(target=target)
             progress[0] = "comparison"
-            publisher.admit_component_update(**evidence, observed_at=now().isoformat())
-            rollback_allowed()
+            observed_at = now()
+            comparison = publisher.admit_component_update(**evidence, observed_at=observed_at.isoformat())
+            rollback_allowed(observed_at=observed_at, comparison=comparison)
             progress[0] = "activation"
 
         def finish():
             if not exposure_matches() or (target == "api" and postgres_facts() != expected):
                 raise ValueError("reference exposure or database changed during activation")
             public_accept(authenticated=True, target=target, source=desired.source)
+            if target == "api":
+                retain_api_qualification(desired, native_root)
             record(saved, {"revision": latest.revision, "runtime": {role: asdict(value) for role, value in stages.items()}})
 
         ready()
