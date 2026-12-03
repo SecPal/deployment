@@ -73,6 +73,7 @@ ARCHIVE_MAX = 150_000_000
 OPERATIONS = {"observe", "prepare", "activate", "accept", "rollback"}
 PRIVATE = Path.home() / ".config/secpal-fcos-lab-rollout"
 TOOLS = Path(__file__).resolve().parent
+COMPONENT_POLICY_REVISION = "4deed93c96e891ca578efb3b1d8b8a5db09f445d"
 FRONTEND_PROOF = ("pre-registry.json", "pre-registry.bundle.json", "prepared.json", "index.json")
 ED25519_WIRE_PREFIX = b"\0\0\0\x0bssh-ed25519\0\0\0\x20"
 PRIVATE_IPV4 = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
@@ -1028,7 +1029,7 @@ def prepare_archived_backend(ssh, host, platform, release, previous, backend, ol
 def admission_governance():
     # This checkout is installed with the controller's trusted tools.
     governance = TOOLS / "governance"
-    if git(governance, "rev-parse", "HEAD").strip() != b"56c9ccc92c206edfaaf64c4b7ba99d02e4a64189":
+    if git(governance, "rev-parse", "HEAD").strip().decode("ascii") != COMPONENT_POLICY_REVISION:
         raise ValueError("component-update policy is unavailable")
     if git(governance, "status", "--porcelain", "--untracked-files=all").strip():
         raise ValueError("component-update policy checkout differs")

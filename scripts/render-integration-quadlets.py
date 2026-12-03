@@ -28,6 +28,8 @@ from integration_runtime_contract import (
     FRONTEND_DIGEST,
     FRONTEND_IMAGE,
     GATEWAY_HEALTH_FAILURE_SPEC,
+    GATEWAY_MOUNTS,
+    HAPROXY_IMAGE,
     IDENTITY_ROOT_DIRECTORY,
     IDENTITY_ROOT_ROLES,
     IDENTITY_ROOT_VOLUME,
@@ -354,16 +356,13 @@ def build_units(
     port: int,
     fixture_root: Path,
     failure_case: str | None = None,
-    cloud_gateway_digest: str | None = None,
     *,
+    cloud: bool = False,
     synthetic_identity: bool = True,
 ) -> dict[str, str]:
     if failure_case is not None and failure_case not in FAILURE_CASES:
         raise ContractError("unsupported failure profile")
     prefix = f"secpal-int-{instance}"
-    cloud = cloud_gateway_digest is not None
-    if cloud and DIGEST_PATTERN.fullmatch(cloud_gateway_digest) is None:
-        raise ContractError("cloud gateway digest is outside the closed contract")
     api_image = cloud_image_reference("api", API_DIGEST) if cloud else API_IMAGE
     php_image = cloud_image_reference("php-fpm", PHP_FPM_DIGEST) if cloud else PHP_FPM_IMAGE
     frontend_image = (
@@ -535,11 +534,6 @@ def build_units(
         + service()
     )
 
-    gateway_image = (
-        cloud_image_reference(f"gateway-{instance}", cloud_gateway_digest)
-        if cloud_gateway_digest is not None
-        else f"localhost/secpal-integration-gateway-{instance}:2.10.2"
-    )
     gateway_health = (
         GATEWAY_HEALTH_FAILURE_SPEC
         if failure_case == "health"
@@ -547,18 +541,19 @@ def build_units(
     )
     if gateway_health is None:
         raise ContractError("gateway health contract is missing")
-    gateway_lines = common_container(instance, "gateway", gateway_image)
+    gateway_lines = common_container(instance, "gateway", HAPROXY_IMAGE)
     gateway_lines.extend(
         (
-            "Environment=HOME=/config",
-            "Environment=XDG_CONFIG_HOME=/config",
-            "Environment=XDG_DATA_HOME=/data",
-            f"Mount=type=bind,source={fixture_root}/assets/Caddyfile,target=/etc/caddy/Caddyfile,ro=true",
+            *role_execution_spec("gateway").quadlet_lines(),
+            "Environment=SECPAL_TLS_SOCKET=0.0.0.0:8443",
+            *(
+                f"Mount=type=bind,source={fixture_root}/assets/{source},target={target},ro=true"
+                for source, target in GATEWAY_MOUNTS
+            ),
             *tmpfs_mounts("gateway"),
             *network_lines(instance, "gateway"),
             "NetworkAlias=gateway",
             f"PublishPort=127.0.0.1:{port}:8443",
-            "AddHost=app.secpal.example.invalid:127.0.0.1",
             *gateway_health.quadlet_lines(),
         )
     )
@@ -669,7 +664,7 @@ def parser() -> argparse.ArgumentParser:
         command.add_argument("--port", required=True)
         command.add_argument("--fixture-root", required=True)
         command.add_argument("--failure-case", choices=FAILURE_CASES)
-        command.add_argument("--cloud-gateway-digest")
+        command.add_argument("--cloud", action="store_true")
         if action == "render":
             command.add_argument("--output", required=True)
         else:
@@ -690,7 +685,7 @@ def main() -> int:
             port,
             fixture_root,
             arguments.failure_case,
-            arguments.cloud_gateway_digest,
+            cloud=arguments.cloud,
         )
         if arguments.action == "render":
             render(Path(arguments.output), fixture_root, expected)

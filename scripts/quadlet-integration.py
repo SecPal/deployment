@@ -30,6 +30,7 @@ SCRIPT_DIRECTORY = Path(__file__).resolve().parent
 if os.fspath(SCRIPT_DIRECTORY) not in sys.path:
     sys.path.insert(0, os.fspath(SCRIPT_DIRECTORY))
 
+from haproxy_base_contract import Routing, fixture_routing_sections, fixture_tls_listener, runtime_preamble
 from image_attestation_runtime import CLOUD_GH_RELEASES, EXPECTED_GH_VERSION, stage_gh_cli
 
 from integration_runtime_contract import (
@@ -45,6 +46,8 @@ from integration_runtime_contract import (
     FRONTEND_IMAGE,
     FRONTEND_SOURCE_COMMIT,
     GATEWAY_HEALTH_FAILURE_SPEC,
+    GATEWAY_MOUNTS,
+    HAPROXY_IMAGE,
     HealthSpec,
     IDENTITY_ROOT_DIRECTORY,
     IDENTITY_ROOT_ROLES,
@@ -152,9 +155,7 @@ CLOUD_DIAGNOSTIC_STAGES = frozenset(
         "workload-postgres-image-admission",
         "workload-postgres-major-admission",
         "workload-postgres-image-alias",
-        "workload-caddy-image-pull",
-        "workload-caddy-image-admission",
-        "workload-gateway-build",
+        "workload-gateway-image-pull",
         "workload-gateway-image-admission",
         "workload-quadlet-render-publish",
         "workload-cleanup",
@@ -346,7 +347,6 @@ class Resources:
     containers: tuple[str, ...]
     networks: tuple[str, ...]
     volumes: tuple[str, ...]
-    gateway_image: str
     unit_files: tuple[Path, ...]
     systemd_target_file: Path
 
@@ -369,11 +369,6 @@ class Resources:
             containers=tuple(f"{prefix}-{role}" for role in CONTAINER_ROLES),
             networks=tuple(f"{prefix}-{name}" for name in INTERNAL_NETWORKS),
             volumes=tuple(f"{prefix}-{name}" for name in VOLUME_NAMES),
-            gateway_image=(
-                f"localhost/secpal-ci-gateway-{instance}:2.10.2"
-                if cloud_mode
-                else f"localhost/secpal-integration-gateway-{instance}:2.10.2"
-            ),
             unit_files=tuple(active_root / name for name in sorted(unit_names)),
             systemd_target_file=Path("/etc/systemd/user") / f"{prefix}.target",
         )
@@ -1367,17 +1362,6 @@ def cleanup_resources(
         ):
             raise IntegrationError(f"refusing to remove same-named unowned volume: {name}")
         owned_volumes.append(name)
-    gateway = _inspect_resource(runner, "image", resources.gateway_image)
-    gateway_unit = f"{resources.prefix}-gateway.container"
-    if (
-        gateway is not None
-        and not _owned_by_instance(gateway, "image", resources.instance)
-        and gateway_unit not in owned_unit_names
-    ):
-        raise IntegrationError(
-            f"refusing to remove same-named unowned image: {resources.gateway_image}"
-        )
-
     commands: list[list[str]] = []
     if owned_target or owned_units or owned_containers or owned_networks or owned_volumes:
         commands.append(["systemctl", "--user", "stop", resources.target])
@@ -1393,8 +1377,6 @@ def cleanup_resources(
     commands.extend(["podman", "rm", "--force", name] for name in reversed(owned_containers))
     commands.extend(["podman", "network", "rm", name] for name in owned_networks)
     commands.extend(["podman", "volume", "rm", name] for name in owned_volumes)
-    if gateway is not None:
-        commands.append(["podman", "image", "rm", resources.gateway_image])
     fixture_remove_command = None
     if cloud_mode and (owned_target or owned_units):
         fixture_remove_command = [
@@ -1632,7 +1614,6 @@ class IntegrationLifecycle:
         self.graph_root: Path | None = None
         self.run_root: Path | None = None
         self.apparmor_available = False
-        self.cloud_gateway_digest: str | None = None
         self.gh_executable = "gh"
         self.migration_invocation: tuple[str, str] | None = None
         self.inspected_oneshots: set[str] = set()
@@ -1724,6 +1705,7 @@ class IntegrationLifecycle:
             "curl",
             "du",
             "journalctl",
+            "openssl",
             "podman",
             "python3",
             "systemctl",
@@ -2027,25 +2009,6 @@ class IntegrationLifecycle:
         )
 
     def retrieve_verify_and_stage_images(self) -> None:
-        containerfile = self.root / "containers" / "phase-b-gateway" / "Containerfile"
-        try:
-            from_lines = [
-                line for line in containerfile.read_text(encoding="utf-8").splitlines()
-                if re.match(r"^\s*FROM(?:\s|$)", line, re.IGNORECASE)
-            ]
-        except (OSError, UnicodeError):
-            raise IntegrationError("gateway Containerfile could not be read") from None
-        base = (
-            re.fullmatch(
-                r"FROM docker\.io/library/caddy:[0-9]+\.[0-9]+\.[0-9]+-alpine@"
-                r"(?P<digest>sha256:[0-9a-f]{64})",
-                from_lines[0],
-            )
-            if len(from_lines) == 1 else None
-        )
-        if base is None:
-            raise IntegrationError("gateway requires one immutable official Caddy base")
-        caddy_image = f"docker.io/library/caddy@{base['digest']}"
         self.stage_cloud_gh_cli()
         self.gh_config.mkdir(mode=0o700)
         self.verify_and_stage_product("api-pair", API_PAIR_IMAGE, API_PAIR_DIGEST,
@@ -2077,41 +2040,12 @@ class IntegrationLifecycle:
             self.verify_and_stage_product(*values)
         for label, image in (
             ("postgres", POSTGRES_FIXTURE.image),
-            ("caddy", caddy_image),
+            ("gateway", HAPROXY_IMAGE),
         ):
             self.verify_and_stage_dependency(label, image)
-        if self.cloud_mode:
-            self.cloud_diagnostic_stage("workload-gateway-build")
-        self.command(
-            [
-                "podman",
-                "build",
-                # OCI image configuration has no HEALTHCHECK field. Preserve
-                # the real fallback probe with Podman's supported image format.
-                "--format=docker",
-                "--pull=never",
-                "--force-rm=true",
-                "--label",
-                "org.secpal.integration=true",
-                "--label",
-                f"org.secpal.integration.instance={self.instance}",
-                "--file",
-                os.fspath(containerfile),
-                "--tag",
-                self.resources.gateway_image,
-                os.fspath(self.root / "containers" / "phase-b-gateway"),
-            ],
-            environment=self.anonymous_environment(),
-            cwd=self.root,
-        )
-        if self.cloud_mode:
-            self.cloud_diagnostic_stage("workload-gateway-image-admission")
-            self.cloud_gateway_digest = self.local_image_digest(
-                self.resources.gateway_image
-            )
 
     def verify_and_stage_dependency(self, label: str, image: str) -> None:
-        if label not in {"postgres", "caddy"}:
+        if label not in {"postgres", "gateway"}:
             raise IntegrationError("unreviewed dependency image role")
         digest = image.rsplit("@", 1)[1]
         if self.cloud_mode:
@@ -2144,7 +2078,7 @@ class IntegrationLifecycle:
                 "PostgreSQL fixture",
             )
             validate_postgres_version_line(version_line)
-        if self.cloud_mode and label != "caddy":
+        if self.cloud_mode and label == "postgres":
             self.cloud_diagnostic_stage(f"workload-{label}-image-alias")
             self.stage_cloud_image_alias(label, image, digest)
 
@@ -2310,25 +2244,41 @@ class IntegrationLifecycle:
         ):
             raise IntegrationError("cloud image alias lost the verified digest")
 
-    def local_image_digest(self, image: str) -> str:
-        observed = parse_single_json_object(
-            self.captured(
-                ["podman", "image", "inspect", image, "--format", "json"]
-            ),
-            "local gateway image inspection",
+    def stage_gateway_assets(self) -> None:
+        app = "app.secpal.example.invalid"
+        api = "api.secpal.example.invalid"
+        if self.port is None:
+            raise IntegrationError("integration port was not selected before rendering")
+        config = (
+            runtime_preamble(direct_tcp_peer=True)
+            + fixture_tls_listener()
+            + fixture_routing_sections(Routing(app, api), self.port, probe_api_liveness=True)
+            + "\nfrontend secpal_gateway_health\n"
+            + "    bind 127.0.0.1:8081\n"
+            + "    monitor-uri /health/live\n"
+            + "    monitor fail if { nbsrv(secpal_frontend) eq 0 }\n"
         )
-        digest = observed.get("Digest")
-        exact_reference = f"{image.rsplit(':', 1)[0]}@{digest}"
-        repo_digests = observed.get("RepoDigests")
-        if (
-            not isinstance(digest, str)
-            or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None
-            or not isinstance(repo_digests, list)
-            or not all(isinstance(item, str) for item in repo_digests)
-            or exact_reference not in repo_digests
-        ):
-            raise IntegrationError("local gateway image has no immutable digest")
-        return digest
+        (self.assets / "haproxy.cfg").write_text(config, encoding="utf-8")
+        (self.assets / "haproxy.cfg").chmod(0o644)
+        with tempfile.TemporaryDirectory(prefix="viewer-", dir=self.assets) as private:
+            key = Path(private) / "key.pem"
+            certificate = Path(private) / "certificate.pem"
+            self.command(
+                [
+                    "openssl", "req", "-new", "-x509", "-noenc",
+                    "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                    "-days", "1", "-subj", f"/CN={app}",
+                    "-addext", f"subjectAltName=DNS:{app},DNS:{api}",
+                    "-keyout", os.fspath(key), "-out", os.fspath(certificate),
+                ],
+                capture=True,
+            )
+            bundle = Path(private) / "viewer.pem"
+            bundle.write_bytes(certificate.read_bytes() + key.read_bytes())
+            bundle.chmod(0o444)
+            # The rootless container can read the bind-mounted file. The
+            # private host directory prevents access by other host users.
+            bundle.replace(self.assets / "viewer.pem")
 
     def render_validate_and_install_units(self) -> None:
         if self.port is None:
@@ -2347,11 +2297,12 @@ class IntegrationLifecycle:
                 0o755,
             ),
             (self.root / "scripts" / "phase-b-runtime-probe.php", "phase-b-runtime-probe.php", 0o644),
-            (self.root / "config" / "quadlet" / "Caddyfile", "Caddyfile", 0o644),
+            (self.root / "scripts" / "integration-gateway-health.sh", "integration-gateway-health.sh", 0o644),
         ):
             destination = self.assets / name
             shutil.copyfile(source, destination)
             destination.chmod(mode)
+        self.stage_gateway_assets()
         renderer = self.root / "scripts" / "render-integration-quadlets.py"
         base = [
             "--instance",
@@ -2364,9 +2315,7 @@ class IntegrationLifecycle:
         if self.failure_case is not None:
             base.extend(("--failure-case", self.failure_case))
         if self.cloud_mode:
-            if self.cloud_gateway_digest is None:
-                raise IntegrationError("cloud gateway digest is missing before rendering")
-            base.extend(("--cloud-gateway-digest", self.cloud_gateway_digest))
+            base.append("--cloud")
         self.command(["python3", os.fspath(renderer), "render", *base, "--output", os.fspath(self.output)])
         self.command(["python3", os.fspath(renderer), "validate", *base, "--input", os.fspath(self.output)])
         self.publish_rendered_units()
@@ -3129,7 +3078,7 @@ class IntegrationLifecycle:
             }
         if role == "gateway":
             return {
-                "/etc/caddy/Caddyfile": ("bind", asset("Caddyfile"), False),
+                target: ("bind", asset(source), False) for source, target in GATEWAY_MOUNTS
             }
         if role == "frontend":
             return {}
@@ -3241,32 +3190,41 @@ class IntegrationLifecycle:
     def _validate_external_behavior(self) -> None:
         deadline = time.monotonic() + 90
         api = frontend = ""
+        api_status = frontend_status = "000"
         while time.monotonic() < deadline:
             api_result = self.curl(
                 "api",
                 "/health/live",
+                "--write-out",
+                "\n%{http_code}",
                 check=False,
                 timeout_seconds=transfer_timeout_seconds(
                     deadline, time.monotonic()
                 ),
             )
-            api = api_result.stdout or ""
+            api, _, api_status = (api_result.stdout or "").rpartition("\n")
             if time.monotonic() >= deadline:
                 break
             frontend_result = self.curl(
                 "app",
                 "/health/live",
+                "--write-out",
+                "\n%{http_code}",
                 check=False,
                 timeout_seconds=transfer_timeout_seconds(
                     deadline, time.monotonic()
                 ),
             )
-            frontend = frontend_result.stdout or ""
+            frontend, _, frontend_status = (frontend_result.stdout or "").rpartition("\n")
             if api_result.returncode == 0 and frontend_result.returncode == 0:
                 break
             time.sleep(1)
         if '"status":"alive"' not in api or not frontend:
-            raise IntegrationError("real API/frontend health evidence did not become ready")
+            api_status = api_status if re.fullmatch(r"[0-9]{3}", api_status) else "unknown"
+            frontend_status = frontend_status if re.fullmatch(r"[0-9]{3}", frontend_status) else "unknown"
+            raise IntegrationError(
+                f"API/frontend liveness did not pass through the gateway (HTTP {api_status}/{frontend_status})"
+            )
         api_root_result = self.curl(
             "api",
             "/",
@@ -3573,16 +3531,6 @@ class IntegrationLifecycle:
                     errors.append(f"{kind} remained: {name}")
                 elif result.returncode != 1:
                     errors.append(f"unable to verify {kind} absence: {name}")
-        image = self.command(
-            ["podman", "image", "exists", self.resources.gateway_image],
-            check=False,
-        )
-        if image.returncode == 0:
-            errors.append(f"gateway image remained: {self.resources.gateway_image}")
-        elif image.returncode != 1:
-            errors.append(
-                f"unable to verify gateway image absence: {self.resources.gateway_image}"
-            )
         for path in self.resources.unit_files:
             if path.exists() or path.is_symlink():
                 errors.append(f"active unit remained: {path.name}")

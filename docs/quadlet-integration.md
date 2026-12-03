@@ -83,9 +83,9 @@ mode, and no runtime socket. Secret initialization alone receives `CHOWN` and
 properties, exact identities, `crun`, both networks' effective internal state,
 network membership, the gateway's exact `127.0.0.1:<port>:8443` publication,
 and the effective AppArmor profile when AppArmor is available.
-The retained Caddy container is only the narrow loopback browser/origin fixture.
-It is not the production edge and cannot satisfy production HAProxy or TLS
-evidence.
+The loopback fixture runs the pinned HAProxy image and shared origin-routing
+policy. It uses a fresh synthetic TLS certificate and checks HAProxy and
+frontend readiness through a container-local health listener.
 
 ## Supply-chain order
 
@@ -98,13 +98,11 @@ The active runner is fail closed in this order:
    workflow, source ref, source commit, and GitHub-hosted publisher policy;
 4. stage the verified digest anonymously in local rootless Podman storage;
 5. repeat the complete gate for PHP-FPM, Nginx and frontend;
-6. stage the digest-pinned official PostgreSQL and test-gateway Caddy inputs,
-   then
-   execute-admit the PostgreSQL 18 major from the exact staged image;
-7. build only the integration gateway with its already-staged base and
-   `--pull=never`;
-8. render, validate, root-own, install, and translate the Quadlets; and
-9. start the native systemd user target.
+6. stage the digest-pinned PostgreSQL and HAProxy images, then admit the
+   PostgreSQL 18 major from the exact staged image;
+7. prepare the synthetic TLS material, render, validate, root-own, install and
+   translate the Quadlets; and
+8. start the native systemd user target.
 
 The product units specify canonical digest references and `Pull=never`.
 Verification and pulls use an empty authentication file plus isolated temporary
@@ -158,13 +156,12 @@ provided port is never silently replaced.
 
 Success, any failed phase, and handled `SIGHUP`, `SIGINT`, or `SIGTERM` all run
 the same exact cleanup. Cleanup stops the run target and its generated
-run-scoped services, removes only its nine named containers, two named networks,
-three named volumes, generated unit files, native target, and locally built
-gateway image, then verifies the resources and generated service states are
+run-scoped services, and removes only its named containers, networks, volumes,
+generated unit files and native target. It then verifies
+the resources and generated service states are
 absent. It never prunes images, volumes, networks, or unrelated containers.
 Pre-existing unrelated resource names outside the reserved integration
-namespace are snapshotted and must still exist afterward. The published SecPal
-images are not cleanup artifacts. A failed resource-state query is reported as
+namespace are snapshotted and must still exist afterward. The shared digest-pinned images remain staged for other runs. A failed resource-state query is reported as
 an incomplete cleanup, but cannot skip the independent fixture-root removal.
 
 Hosted runtime evidence gives the complete pre-gateway lifecycle a bounded
@@ -222,8 +219,7 @@ not removed.
 Disposable workload evidence is separate from the Ubuntu browser matrix and
 from previously collected Rocky host evidence. A workload artifact is
 evidence only after independent collection and closed-schema admission.
-Publishing Quadlets alone is not a passing claim. The retired Debian
-provisioning workflow and its operator protocol remain in Git history.
+Publishing Quadlets alone is not a passing claim.
 
 ## Running the integration
 
@@ -246,7 +242,7 @@ Netavark, Aardvark, `pasta`, subordinate-ID helpers, an active systemd user
 manager, the distribution-provided Quadlet user generator at
 `/usr/lib/systemd/user-generators/podman-user-generator`, and the reviewed
 root-owned Quadlet search-path policy. GitHub CLI 2.97.0, Node.js, npm,
-Playwright Chromium, Python 3, `curl`, and GNU `du` are also required.
+Playwright Chromium, Python 3, `curl`, OpenSSL, and GNU `du` are also required.
 Podman prereleases sort below their corresponding stable release. The runtime
 and generator compatibility check compares the normalized release and
 prerelease while ignoring non-precedence distro build metadata.

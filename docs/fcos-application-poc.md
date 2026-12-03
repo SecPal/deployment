@@ -49,41 +49,23 @@ transport process before starting the fixture.
 python3 scripts/render-fcos-application-poc.py \
   --profile stack --instance labpoc01 --domain lab.example.invalid \
   --bind-ipv4 10.0.0.28 --port 18443 --https-port 443 \
+  --evidence-validator /reviewed/governance/scripts/secpal-evidence-architecture.py \
   --output /private/qualification/stack
 ```
 
-The gateway is the only published role and listens on the supplied private
-address. Use the site's existing WireGuard ingress approval for the external
-port. Supply the matching TLS chain and key separately. Use the existing
-publicly trusted certificate for the actual lab names. The gateway's HTTPS
-health check and the testing client both require a trusted issuer. The
-`example.invalid` names above are syntax examples. Use native digest and
-publisher admission for each existing image pin before staging it into the
-runtime user's Podman store. Build the generated gateway Containerfile using
-the pinned base, `--pull=never` and `--network=none`. Tag it
-`localhost/secpal-integration-gateway-labpoc01:2.10.2` for this instance.
+Set `--port` to the admitted WireGuard listener and `--https-port` to the
+client-facing port. Give each disposable slot a unique instance and socket
+port. Supply a publicly trusted certificate for the actual Lab names.
 
 Authenticate the host and admit an empty slot before transferring the bundle.
-Stop on any existing fixture unit, container, named volume, network or staging
-directory for the selected instance. Put `assets/` under
-`/var/lib/secpal-application-poc/labpoc01`, with traversable root-owned
-directories and read-only, SELinux container-readable files. Supply the
-chain at `tls/fullchain.pem` and the private key at `tls/leaf.key` with read
-access for only the mapped gateway identity as needed. Install the generated
-units as administrator-owned files in the existing rootless user's Quadlet
-directory, with its normal SELinux labels. Keep real TLS material and test
-passwords outside the rendered bundle and logs.
+Stop on an existing fixture unit, container, named volume, network or staging
+directory for the selected instance. Stage `assets/` under
+`/var/lib/secpal-application-poc/labpoc01` with traversable root-owned
+directories and read-only, SELinux container-readable files. Install the
+generated units as administrator-owned files in the runtime user's Quadlet
+directory and keep real TLS material and passwords out of the bundle and logs.
 
 ### Private HAProxy gateway
-
-Use `--gateway haproxy` with `--least-privilege` for the FCOS HAProxy
-variant. Set `--port` to the host's admitted WireGuard listener and
-`--https-port` to the port visible to clients. The existing lab firewall
-can retain its private 443-to-18443 translation. Give a disposable slot a
-different instance and socket port, even if it carries the same hostnames.
-The Caddy variant remains available for the earlier fixture and rollback.
-
-Stage the usual product and database assets and Quadlets. In addition:
 
 1. Pre-stage the native HAProxy image in the rootless user store. The
    renderer pins Docker Official Images `library/haproxy` 3.2.27-trixie at
@@ -255,66 +237,13 @@ SPOA and Engine user services. Remove only that slot's security units, internal
 network and `security/` directory after preserving the bounded evidence. A
 disposable security account can then be removed if it owns no other slots.
 
-## Initialize, verify and restart
+## Initialize a fresh fixture with separate database authorities
 
-Run through the host's admitted runtime user and user manager. The examples
-assume the PoC instance and namespace above.
-
-```bash
-prefix=secpal-int-labpoc01
-systemctl --user daemon-reload
-systemctl --user start "$prefix-secrets-init.service"
-systemctl --user start "$prefix-postgres.service"
-systemctl --user start "$prefix-migrate.service"
-systemctl --user start "$prefix-gateway.service" "$prefix-scheduler.service" \
-  "$prefix-worker-general.service" "$prefix-worker-hash-chain.service"
-```
-
-Only initialize a fresh fixture. The initializer creates disposable local
-credentials and PostgreSQL TLS material. It uses the same database role for
-runtime and migration as the synthetic integration fixture. The two explicit
-one-shots are outside the normal boot dependency chain. The worker, scheduler
-and gateway units start through the existing lingering user manager.
-
-Create a random 48-character hexadecimal synthetic account password in a
-private file. Run `scripts/seed-fcos-application-poc.php` with PHP inside the
-admitted fixture's FPM container, supplying the password on stdin. For example,
-on the guest with the reviewed script available to the runtime user:
-
-```bash
-podman exec -i "$prefix-php-fpm" php -r "$(tail -n +2 /private/seed-fcos-application-poc.php)" \
-  < /private/fixture-password
-```
-
-Verify PostgreSQL readiness and TLS/SCRAM, HTTPS with normal certificate
-validation, and login and authenticated organization reads with the synthetic
-account. Verify the same organization ID in PostgreSQL. For a persistence
-check, stop the exact eight running role services, start PostgreSQL, then start
-the gateway and background services as above. Check that the database
-container was recreated, the cluster identifier and volume stayed the same
-and the authenticated record remains. The restart skips both one-shots.
-
-For teardown, verify the fixture instance, container/volume ownership and
-database identity. Stop only its services, including both one-shots. Remove
-only its named volumes, private networks, added gateway tag, unit files and
-staged directory, then reload the user manager. Verify that the fixture is
-absent and the pre-existing applications and volumes are healthy.
-
-## Separate runtime and migration authority on a fresh fixture
-
-Add `--least-privilege --evidence-validator /reviewed/governance/scripts/secpal-evidence-architecture.py`
-to the stack render command and use a new instance. Select the validator
-from the maintained governance checkout. Rendering requires dispatch
-admission for this source and fails closed if a trusted operation lacks its
-declared semantic diagnostic. The validator, its checked-in parser sources
-and dependency lock must match the accepted governance source pin. Use the
-maintained parser dependencies in that checkout. Stage only the admitted bundle. The guest
-helper returns the bounded failure stage while suppressing command output.
-The resulting bundle implements the lab portion of
-[#426](https://github.com/SecPal/deployment/issues/426), using the role pattern
-from [#100](https://github.com/SecPal/deployment/issues/100). Follow the
-HTTPS and host admission steps above. Use this startup sequence in place of
-the shared-role startup:
+The stack renderer requires the pinned evidence validator in the render
+command. The resulting bundle uses distinct PostgreSQL migration and runtime
+roles from the [Activation contract](https://github.com/SecPal/deployment/issues/100)
+and the [PG18 qualification contract](https://github.com/SecPal/deployment/issues/426).
+Use the host's admitted runtime user and systemd user manager.
 
 ```bash
 prefix=secpal-int-labpoc01
@@ -328,7 +257,17 @@ systemctl --user start "$prefix-gateway.service" "$prefix-scheduler.service" \
   "$prefix-worker-general.service" "$prefix-worker-hash-chain.service"
 ```
 
-Seed the synthetic user as above. Wait for API readiness before login. The
+Create a random 48-character hexadecimal synthetic account password in a
+private file. Run `scripts/seed-fcos-application-poc.php` with PHP inside the
+admitted fixture's FPM container, supplying the password on stdin. For example,
+on the guest with the reviewed script available to the runtime user:
+
+```bash
+podman exec -i "$prefix-php-fpm" php -r "$(tail -n +2 /private/seed-fcos-application-poc.php)" \
+  < /private/fixture-password
+```
+
+Wait for API readiness before login. The
 helper accepts only a rootless slot with the generated separation label. It
 prepares credential subpaths before PostgreSQL starts and requires an empty
 cluster for the initial role installation. If the migration fails, diagnose
@@ -405,6 +344,12 @@ test uses one rootless host operator and synthetic, filesystem-scoped
 credentials. Production credential issuance and custody, rotation of an
 activated deployment, per-workload policy, and broader PG18 infrastructure
 qualification retain their existing owners.
+
+For teardown, verify the fixture instance, container and volume ownership and
+database identity. Stop only its services, including both one-shots. Remove its
+named volumes, private networks, unit files and staged directory, then reload
+the user manager. Verify the fixture is absent and the pre-existing applications
+and volumes are healthy.
 
 ## ARM64 PostgreSQL process-crash qualification
 

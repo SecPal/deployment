@@ -760,7 +760,6 @@ def workload_admission_failures(observations: object) -> list[str]:
             ):
                 failures.append("WORKLOAD_SECCOMP_ISOLATION")
             if not expected_image_identity(
-                str(instance),
                 str(item.get("role")),
                 item,
                 installed_images.get(

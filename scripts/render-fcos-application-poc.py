@@ -18,13 +18,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from haproxy_base_contract import Routing, routing_sections, runtime_preamble
+from haproxy_base_contract import Routing, fixture_routing_sections, fixture_tls_listener, runtime_preamble
+from integration_runtime_contract import HAPROXY_CONFIG, HAPROXY_IMAGE
 from integration_runtime_contract import LAB_API_DIGEST, LAB_PHP_FPM_DIGEST
 import fcos_lab_security
 
 INTEGRATION = runpy.run_path(str(ROOT / "scripts/render-integration-quadlets.py"))
-HAPROXY_IMAGE = "docker.io/library/haproxy@sha256:5ddf08c89c95a311f4bfb761d74016597fdca76ecfcdf169ed1bab117f3da1ea"
-HAPROXY_CONFIG = "/usr/local/etc/haproxy/haproxy.cfg"
 RESTORE_ROLES = frozenset(
     {
         "secrets-init.container",
@@ -320,29 +319,14 @@ def haproxy_gateway(instance, root, domain, bind, port, https_port, *, appsec=Fa
     preamble = runtime_preamble(direct_tcp_peer=True)
     if appsec:
         preamble = preamble.replace("tune.bufsize 16384", "tune.bufsize 65536")
-    listener = (
-        "resolvers podman\n"
-        "    parse-resolv-conf\n"
-        "    hold valid 1s\n\n"
-        "frontend secpal_viewer\n"
-        '    bind "$SECPAL_TLS_SOCKET" ssl crt /run/secpal-viewer/viewer.pem strict-sni ssl-min-ver TLSv1.2 alpn h2,http/1.1\n'
-    )
+    listener = fixture_tls_listener()
     if appsec:
         listener += ("    option http-buffer-request\n"
                      "    filter spoe engine crowdsec config /usr/local/etc/haproxy/spoe.cfg\n")
-    config = preamble + listener + routing_sections(
+    config = preamble + listener + fixture_routing_sections(
         Routing(f"app.{domain}", f"api.{domain}"),
-        fixture_network=True,
-        fixture_https_port=https_port,
-        normalize_http2=True,
+        https_port,
         inspection_rules=fcos_lab_security.INSPECTION if appsec else (),
-        identity_rules=(
-            "http-request set-header X-Forwarded-For %[src]",
-            "http-request set-header X-Forwarded-Proto https",
-            f"http-request set-header X-Forwarded-Port {https_port}",
-            "http-request set-header X-Forwarded-Host %[req.hdr(host)]",
-            "http-request set-header X-Request-ID %[unique-id]",
-        ),
     )
     units = {f"{name}.container": unit, f"{name}.socket": socket}
     if appsec:
@@ -358,20 +342,12 @@ def build(
     port=18443,
     https_port=443,
     *,
-    least_privilege=False,
-    gateway="caddy",
     appsec=False,
 ):
     INTEGRATION["validate_instance"](instance)
     restore = domain is None and bind is None
-    if appsec and gateway != "haproxy":
-        raise ValueError("AppSec requires the HAProxy profile")
-    if gateway not in {"caddy", "haproxy"} or (restore and gateway != "caddy"):
-        raise ValueError("invalid gateway for the selected profile")
-    if gateway == "haproxy" and not least_privilege:
-        raise ValueError("the HAProxy stack requires separate database authorities")
-    if restore and least_privilege:
-        raise ValueError("least-privilege qualification requires the stack profile")
+    if restore and appsec:
+        raise ValueError("AppSec requires the stack profile")
     if not restore:
         if (
             not domain
@@ -398,13 +374,13 @@ def build(
         if name == f"{prefix}.target" or (restore and role_file not in RESTORE_ROLES):
             continue
         role = role_file.split(".")[0]
-        if role == "gateway" and gateway == "haproxy":
+        if role == "gateway":
             continue
         lines = container_lines(content, prefix, root, role)
         if not restore and role_file == "secrets-init.container":
             lines.insert(lines.index("[Container]") + 1,
                          "Environment=SECPAL_POSTGRES_TLS_PROFILE=persistent-lab")
-        if least_privilege and name.endswith(".container"):
+        if not restore and name.endswith(".container"):
             lines = database_role_mounts(lines, prefix, root, role)
         if role == "api" and restore:
             lines = [
@@ -414,36 +390,7 @@ def build(
                 )
                 for line in lines
             ]
-        if role == "gateway":
-            lines = [
-                line
-                for line in lines
-                if not line.startswith("Mount=type=tmpfs,destination=/data,")
-            ]
-            lines = [line for line in lines if not line.startswith("StartLimit")]
-            lines[1:1] = ["StartLimitIntervalSec=300", "StartLimitBurst=12"]
-            lines = [
-                "RestartSec=5" if line == "RestartSec=2" else line for line in lines
-            ]
-            lines = [
-                (
-                    f"PublishPort={bind}:{port}:8443"
-                    if line.startswith("PublishPort=")
-                    else (
-                        f"HealthCmd=wget -q -T 3 -O /dev/null https://app.{domain}:8443/health/live"
-                        if line.startswith("HealthCmd=")
-                        else line
-                    )
-                )
-                for line in lines
-            ]
-            section = lines.index("[Service]")
-            lines[section:section] = [
-                f"Volume={prefix}-caddy-data.volume:/data:rw,Z,U",
-                f"Volume={root}/tls/fullchain.pem:/etc/caddy/test-fullchain.pem:ro",
-                f"Volume={root}/tls/leaf.key:/etc/caddy/test-leaf.key:ro",
-            ]
-        if role in ("gateway", *BACKGROUND_ROLES):
+        if role in BACKGROUND_ROLES:
             lines += ["", "[Install]", "WantedBy=default.target"]
         if not restore:
             endpoint_port = "" if https_port == 443 else f":{https_port}"
@@ -459,23 +406,12 @@ def build(
         units[name] = "\n".join(lines) + "\n"
     if restore:
         return units, None
-    if gateway == "haproxy":
-        edge_units, config = haproxy_gateway(instance, root, domain, bind, port, https_port,
-                                             appsec=appsec)
-        return units | edge_units, config
-    units[f"{prefix}-caddy-data.volume"] = f"[Volume]\nVolumeName={prefix}-caddy-data\n"
-    caddy = "{\n    admin off\n    auto_https off\n}\n"
-    for host, upstream in (("app", "frontend"), ("api", "api")):
-        caddy += (
-            f"https://{host}.{domain}:8443 {{\n"
-            "    tls /etc/caddy/test-fullchain.pem /etc/caddy/test-leaf.key\n"
-            f"    reverse_proxy {upstream}:8080\n"
-            "}\n"
-        )
-    return units, caddy
+    edge_units, config = haproxy_gateway(instance, root, domain, bind, port, https_port,
+                                         appsec=appsec)
+    return units | edge_units, config
 
 
-def write_bundle(destination, units, config, *, least_privilege=False, gateway="caddy", appsec=False):
+def write_bundle(destination, units, config, *, appsec=False):
     if destination.exists() or destination.is_symlink():
         raise ValueError("output already exists")
     with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
@@ -485,13 +421,13 @@ def write_bundle(destination, units, config, *, least_privilege=False, gateway="
         (staged / "units").mkdir()
         if appsec:
             (staged / "security-units").mkdir()
-        assets = ASSETS | DATABASE_ASSETS if least_privilege else ASSETS
+        assets = ASSETS | DATABASE_ASSETS if config is not None else ASSETS
         for source, target in assets.items():
             shutil.copyfile(ROOT / source, staged / "assets" / target)
         for name, content in units.items():
             group = "security-units" if name.endswith(fcos_lab_security.SECURITY_UNITS) else "units"
             (staged / group / name).write_text(content, encoding="utf-8")
-        if config is not None and gateway == "haproxy":
+        if config is not None:
             (staged / "edge").mkdir()
             (staged / "edge/haproxy.cfg").write_text(config, encoding="utf-8")
             for socket in (staged / "units").glob("*.socket"):
@@ -499,13 +435,6 @@ def write_bundle(destination, units, config, *, least_privilege=False, gateway="
             if appsec:
                 shutil.copytree(fcos_lab_security.ASSETS / "config", staged / "security-config")
                 shutil.copyfile(fcos_lab_security.ASSETS / "spoe.cfg", staged / "edge/spoe.cfg")
-        elif config is not None:
-            (staged / "assets/Caddyfile").write_text(config, encoding="utf-8")
-            (staged / "gateway").mkdir()
-            shutil.copyfile(
-                ROOT / "containers/phase-b-gateway/Containerfile",
-                staged / "gateway/Containerfile",
-            )
         staged.rename(destination)
 
 
@@ -518,9 +447,7 @@ def main():
     parser.add_argument("--bind-ipv4")
     parser.add_argument("--port", type=int, default=18443)
     parser.add_argument("--https-port", type=int, default=443)
-    parser.add_argument("--gateway", choices=("caddy", "haproxy"), default="caddy")
     parser.add_argument("--appsec", action="store_true")
-    parser.add_argument("--least-privilege", action="store_true")
     parser.add_argument("--evidence-validator", type=Path)
     args = parser.parse_args()
     if args.profile == "restore" and (
@@ -536,14 +463,11 @@ def main():
             args.bind_ipv4,
             args.port,
             args.https_port,
-            least_privilege=args.least_privilege,
-            gateway=args.gateway,
             appsec=args.appsec,
         )
-        if args.least_privilege:
+        if args.profile == "stack":
             admit_database_dispatch(args.evidence_validator)
-        write_bundle(args.output, *bundle, least_privilege=args.least_privilege, gateway=args.gateway,
-                     appsec=args.appsec)
+        write_bundle(args.output, *bundle, appsec=args.appsec)
     except (ValueError, OSError) as error:
         parser.exit(1, f"FCOS application PoC bundle preparation failed: {error}\n")
 

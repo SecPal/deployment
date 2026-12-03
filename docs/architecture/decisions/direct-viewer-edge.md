@@ -135,11 +135,9 @@ without granting log producers runtime or firewall authority.
 
 ## Rationale and implementation ownership
 
-HAProxy preserves one backend-pool/health/routing abstraction across single,
-replacement, and HA. For the accepted security stack, it avoids a custom
-Caddy/xCaddy module supply chain and the weaker NGINX/Coraza connector path.
-This is an architecture selection, not a claim that package provenance or real
-Rocky runtime behavior has already been qualified.
+HAProxy owns backend selection, health checks and routing across single,
+replacement and HA topologies. Qualify runtime placement for the applicable
+Edge mode under ADR-019.
 
 Implementation remains with existing leaves; these links are ownership
 navigation, not a duplicate dependency graph:

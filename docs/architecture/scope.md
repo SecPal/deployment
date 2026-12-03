@@ -90,8 +90,8 @@ or health check. The general worker remains independently scalable.
 [`scripts/quadlet-integration.py`](../../scripts/quadlet-integration.py) renders
 the closed no-Valkey topology using rootless Podman, native Quadlet, and a
 systemd user target. Product images pass reviewed digest and publisher gates
-before execution and start with `Pull=never`. The test-only Caddy gateway and
-frontend `nginx-unprivileged` userspace are not production Viewer-Edge choices.
+before execution and start with `Pull=never`. The loopback HAProxy fixture
+uses the shared origin routing and synthetic TLS for browser integration.
 
 The full service, security, lifecycle, and evidence contract is in
 [`docs/quadlet-integration.md`](../quadlet-integration.md).

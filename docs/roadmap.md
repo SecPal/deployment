@@ -10,6 +10,9 @@ relationships own delivery status.
 
 ## Current production direction
 
+Hetzner is the primary infrastructure provider. Implement provider capabilities
+only for current needs and keep portable contracts provider-neutral.
+
 Fedora CoreOS Stable is the Managed reference host on x86_64 and aarch64.
 Rootless Podman/Quadlet and SELinux Enforcing are the baseline. PostgreSQL 18
 remains separately governed infrastructure, with qualified container operation

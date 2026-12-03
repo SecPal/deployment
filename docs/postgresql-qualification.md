@@ -46,20 +46,10 @@ See the [Managed SINGLE roadmap](roadmap.md#managed-single-readiness).
 Reuse the admitted lab evidence for its exact source, image, host and failure
 model until a relevant input changes. Keep raw evidence and credentials private.
 
-## Historical native Rocky evidence
+## Qualification provenance
 
-Closed [#81](https://github.com/SecPal/deployment/issues/81) and
-[PR #286](https://github.com/SecPal/deployment/pull/286) retain the original
-native Rocky amd64 and arm64 qualification. Those runs used signed RPMs,
-native systemd/SELinux and the then-admitted FrankenPHP application image
-to exercise PHP/PDO TLS, restricted roles, and HTTP readiness and liveness
-through a database outage. Keep the original run, artifact and source
-bindings for those observations.
-[Original authority, procedure and evidence boundaries at the retirement source revision](https://github.com/SecPal/deployment/blob/6c786b2dd02b41cc55dadaf2ac3f7c6733ea33d0/docs/postgresql-qualification.md)
-
-The old launcher and reference-host transport were specific to a temporary
-candidate and authorizations for #81. The retained native declaration,
-configuration rendering, package and storage checks, and pure evidence
-admission still support their native consumers and historical schemas.
-The independent [retained cloud cleanup](rocky-cloud-qualification.md#recovery-remains-available)
-remains available for its existing ownership and recovery scope.
+The [native qualification record at its immutable revision](https://github.com/SecPal/deployment/blob/6c786b2dd02b41cc55dadaf2ac3f7c6733ea33d0/docs/postgresql-qualification.md)
+binds the signed inputs and observations from [#81](https://github.com/SecPal/deployment/issues/81)
+and [PR #286](https://github.com/SecPal/deployment/pull/286). Use the exact
+recorded subjects for provenance. The [cloud recovery contract](rocky-cloud-qualification.md)
+owns any outstanding cleanup obligations.

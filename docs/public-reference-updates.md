@@ -26,7 +26,10 @@ Install the adapter and its runtime modules below
 `/usr/local/libexec/secpal/reference-update` in a root-owned directory
 with no developer write access. Install the pinned GitHub CLI, canonical
 governance checkout, its dependencies, and the official Node runtime
-under the same directory. The pinned GitHub CLI performs bounded read-only
+under the same directory. Use the exact governance revision from the
+[Lab controller setup](fcos-lab-rollout.md#controller-setup-and-qualification).
+The reference and Lab adapters share the same revision and clean-checkout
+verification. The pinned GitHub CLI performs bounded read-only
 metadata and exact OCI ZIP requests as the existing unprivileged artifact
 account using its existing GitHub authentication. Root validates protected
 refs, verifies the observed ZIP digest and signed publisher evidence, and

@@ -111,7 +111,7 @@ class QuadletFixtureTests(unittest.TestCase):
         instance = "a1b2c3d4"
         units = renderer.build_units(
             instance, 18443, Path("/srv/secpal-ci/fixture"),
-            cloud_gateway_digest="sha256:" + "a" * 64,
+            cloud=True,
         )
         self.assertEqual(set(units), set(self.installer.expected_unit_names(instance)))
         self.assertEqual(set(units), set(self.client.expected_unit_names(instance)))

@@ -14,7 +14,7 @@ qualification dispatch were retired in [#395](https://github.com/SecPal/deployme
 Original observations retain their exact source, target, run, attempt, and
 host bindings. [Retained cloud recovery](rocky-cloud-qualification.md)
 
-The disposable workload uses PostgreSQL 18 and a test Caddy gateway. Workload
+The disposable workload uses PostgreSQL 18 and a loopback HAProxy fixture. Workload
 acceptance covers the scoped workload. Host admission, provider cleanup,
 Managed Production Acceptance, and multi-provider qualification each have
 their own evidence.

@@ -248,6 +248,13 @@ class HealthSpec:
         )
 
 
+HAPROXY_IMAGE = "docker.io/library/haproxy@sha256:5ddf08c89c95a311f4bfb761d74016597fdca76ecfcdf169ed1bab117f3da1ea"
+HAPROXY_CONFIG = "/usr/local/etc/haproxy/haproxy.cfg"
+GATEWAY_MOUNTS = (
+    ("haproxy.cfg", HAPROXY_CONFIG),
+    ("viewer.pem", "/run/secpal-viewer/viewer.pem"),
+    ("integration-gateway-health.sh", "/run/secpal/gateway-health.sh"),
+)
 GATEWAY_HEALTH_FAILURE_SPEC = HealthSpec("/bin/false", 1, 5, 1, 5)
 
 
@@ -295,6 +302,9 @@ ROLE_EXECUTION_SPECS: Mapping[str, ExecutionSpec] = MappingProxyType(
                 "migrate",
                 "--force",
             ),
+        ),
+        "gateway": ExecutionSpec(
+            ("/usr/local/sbin/haproxy",), ("-W", "-db", "-f", HAPROXY_CONFIG),
         ),
         "api": ExecutionSpec(("nginx",), ("-g", "daemon off;")),
         "php-fpm": ExecutionSpec(("/bin/sh", "-c"), (FPM_START_COMMAND,)),
@@ -420,22 +430,11 @@ ROLE_SPECS: Mapping[str, RoleSpec] = MappingProxyType(
             ),
         ),
         "gateway": RoleSpec(
-            10003,
-            10003,
+            99,
+            99,
             ("edge",),
-            _tmpfs(
-                ("/tmp", 16, 0o700, True),
-                ("/config", 16, 0o700, True),
-                ("/data", 32, 0o700, True),
-            ),
-            HealthSpec(
-                "wget --no-check-certificate -q -T 3 -O /dev/null "
-                "https://app.secpal.example.invalid:8443/health/live",
-                10,
-                5,
-                12,
-                5,
-            ),
+            _tmpfs(("/tmp", 16, 0o700, True)),
+            HealthSpec("/bin/bash /run/secpal/gateway-health.sh", 10, 5, 12, 5),
         ),
     }
 )

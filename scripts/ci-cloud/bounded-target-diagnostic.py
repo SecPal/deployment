@@ -59,9 +59,7 @@ PHASE_STAGES = {
             "workload-postgres-image-admission",
             "workload-postgres-major-admission",
             "workload-postgres-image-alias",
-            "workload-caddy-image-pull",
-            "workload-caddy-image-admission",
-            "workload-gateway-build",
+            "workload-gateway-image-pull",
             "workload-gateway-image-admission",
             "workload-quadlet-render-publish",
         }

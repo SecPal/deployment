@@ -76,7 +76,7 @@ required_files=(
   config/ci-cloud/gcp-rocky-10-2-x86-64.json
   config/production/inventory.example.yaml
   config/production/state-contract.json
-  config/quadlet/Caddyfile
+  scripts/integration-gateway-health.sh
   schemas/production-host-facts.schema.json
   schemas/production-inventory.schema.json
   scripts/preflight.sh
