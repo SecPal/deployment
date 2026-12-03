@@ -15,32 +15,31 @@ OCI digests in rootless Podman and launches native Quadlets with `Pull=never`.
 ## Current accepted PHP-FPM/Nginx pair
 
 The production renderer and disposable Quadlet fixture share the pair pinned
-in [the runtime contract](../scripts/integration_runtime_contract.py) from source `73bc8d6f46170a772e533ee615075b4f16574045`:
+in [the runtime contract](../scripts/integration_runtime_contract.py) from source `eedacc0fc66a4bd59ded0fc8b71b8e9490c2c946`:
 
-- PHP-FPM: `ghcr.io/secpal/api@sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e`.
-- Nginx: `ghcr.io/secpal/api@sha256:d801509d2c7cb4d5ab78314484560b19261548395c71361cf1d7f3edcaf6ec69`.
-- Attested pair artifact: `ghcr.io/secpal/api@sha256:e278d615aecdbc37e03af74fe6f7ca862989403fe075edea1edbcdc2e8316ef6`.
-- Publisher run [`46721607772`](https://github.com/SecPal/api/actions/runs/46721607772/attempts/1),
+- PHP-FPM: `ghcr.io/secpal/api@sha256:1f65a65d07831d44cbf777edc21189cde04c61a62cbbe9037c62bf965bbdc6a5`.
+- Nginx: `ghcr.io/secpal/api@sha256:9bb6663c82674aac2bcebfc3a1ab22add7e99d58e9acd548a28a20f20e7143ba`.
+- Attested pair artifact: `ghcr.io/secpal/api@sha256:9afce6dbd3bbefcf13168f8668a79a5f9656242c7abf0e0eb33bc84c05f84e44`.
+- Publisher run [`46934457704`](https://github.com/SecPal/api/actions/runs/46934457704/attempts/1),
   attempt `1`, using `SecPal/api/.github/workflows/publish-container.yml`.
 
-This source includes Global Identity terminal export and the OpenSSL correction.
-The [publication result](https://github.com/SecPal/api/issues/3204#issuecomment-7322327533)
-records the signed subjects and the scope of the operator's registry decision.
-These identities describe the source contract. The
-[public reference](public-reference-updates.md) and [FCOS Lab](fcos-lab-rollout.md)
+The [operator's target admission](https://github.com/SecPal/deployment/issues/93#issuecomment-7384721360)
+covers these source pins and disposable integration checks through
+`2026-12-04T18:00:00Z`. The [native rehearsal record](https://github.com/SecPal/deployment/issues/93#issuecomment-7384568956)
+binds both native manifests for each component to the published pair. It records
+the logical restore, three additive migrations and compatible image recovery
+on AMD64 and ARM64. The approved [component comparison](https://github.com/SecPal/deployment/issues/93#issuecomment-7380119525)
+used equivalent scanner inputs and found no new or worsened relevant findings.
+The [public reference](public-reference-updates.md) and [FCOS Lab](fcos-lab-rollout.md)
 record their selected releases and activation evidence separately.
 
 The existing anonymous OCI fetcher verifies the pair artifact's digest and
 signed publisher identity, its exact source and both index references, then
 verifies and stages each image separately. It rejects swapped companions.
-The stored cutoff of `2026-12-02T12:00:00Z` matches the final time in the
-[operator's publisher decision](https://github.com/SecPal/api/issues/3061#issuecomment-7322011973).
-It bounds this source pin's admission helper. Cloud and other non-reference
-admission paths require current applicable qualification and retain their own
-target admission. The closed local loopback reference fixture may exercise the
-exact pinned pair after expiry.
-The [OCI verifier tests](../tests/oci-attestation-bundle-contract.py) cover both
-paths. The documentation consistency check confirms the stored value alone.
+Cloud and other non-reference paths require current applicable qualification
+and their own target admission. The closed local loopback reference fixture
+may exercise the exact pinned pair after expiry. The [OCI verifier tests](../tests/oci-attestation-bundle-contract.py)
+cover both paths.
 
 The HTTP role `api` runs Nginx and retains the HAProxy backend port. The
 `php-fpm` role owns application/database secrets and the private socket.
@@ -68,7 +67,18 @@ records retain their original source, artifacts and scope.
 
 ## Previous accepted pairs (historical publications)
 
-The preceding source contract selected API source `30a326d6c2e32a9e1251d75bfe603b3026babfc1`
+The previous production and integration pins selected source
+`73bc8d6f46170a772e533ee615075b4f16574045` and pair
+`ghcr.io/secpal/api@sha256:e278d615aecdbc37e03af74fe6f7ca862989403fe075edea1edbcdc2e8316ef6`.
+The original PHP-FPM and Nginx indexes were, respectively,
+`sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e` and
+`sha256:d801509d2c7cb4d5ab78314484560b19261548395c71361cf1d7f3edcaf6ec69`.
+The disposable rehearsal covers state compatibility. Operational recovery
+with that pair requires fresh applicable security and recovery admission.
+[Publisher](https://github.com/SecPal/api/actions/runs/46721607772/attempts/1) ·
+[Prior publication decision](https://github.com/SecPal/api/issues/3061#issuecomment-7322011973).
+
+An earlier source contract selected API source `30a326d6c2e32a9e1251d75bfe603b3026babfc1`
 and attested pair `ghcr.io/secpal/api@sha256:b95c184cfc999d8be7a36c3d9f8a8b9bf402856a0d0923c095fe828e20a3d80a`.
 The original publication and component identities remain available from the
 [publisher run](https://github.com/SecPal/api/actions/runs/42987289933/attempts/2).

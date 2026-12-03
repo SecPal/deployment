@@ -8,7 +8,7 @@ Requires=secpal-state-ready.service
 After=secpal-state-ready.service
 [Container]
 ContainerName=secpal-migrate
-Image=ghcr.io/secpal/api@sha256:631d86bd421103b6e2ab82fe71a5372b4ce849fb04ab58f26768e1d17cf4061e
+Image=ghcr.io/secpal/api@sha256:1f65a65d07831d44cbf777edc21189cde04c61a62cbbe9037c62bf965bbdc6a5
 Pull=never
 User=10001
 Group=10001
