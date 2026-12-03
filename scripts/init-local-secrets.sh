@@ -10,6 +10,7 @@ PRIVATE_STORAGE_DIR="${SECPAL_PRIVATE_STORAGE_DIR:-/app/storage/app/private}"
 API_UID="${SECPAL_API_UID:-10001}"
 API_GID="${SECPAL_API_GID:-10001}"
 POSTGRES_UID="${SECPAL_POSTGRES_UID:-999}"
+POSTGRES_TLS_PROFILE="${SECPAL_POSTGRES_TLS_PROFILE:-disposable}"
 TEMP_DIR=""
 INITIALIZATION_ACTIVE=0
 
@@ -63,7 +64,7 @@ prepare_identity_fixture() {
 }
 
 prepare_fpm_delivery() {
-  SECPAL_DELIVERY_SOURCE="${1:-}" php <<'PHP'
+  SECPAL_DELIVERY_SOURCE="${1:-}" SECPAL_POSTGRES_TLS_DAYS="$POSTGRES_TLS_DAYS" php <<'PHP'
 <?php
 // Disposable fixture delivery uses the unchanged production PHP bootstrap.
 $root = getenv('SECPAL_SECRET_DIR') ?: '/run/secpal-secrets';
@@ -85,7 +86,8 @@ if ($source !== '') {
     file_put_contents($config, "[req]\ndistinguished_name=dn\n[dn]\n[v3]\nbasicConstraints=critical,CA:TRUE\nsubjectAltName=DNS:db.secpal.internal,DNS:postgres\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\nextendedKeyUsage=serverAuth\n");
     $key = openssl_pkey_new(['config' => $config, 'private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
     $csr = $key ? openssl_csr_new(['commonName' => 'db.secpal.internal'], $key, ['config' => $config, 'digest_alg' => 'sha256']) : false;
-    $cert = $csr ? openssl_csr_sign($csr, null, $key, 2, ['config' => $config, 'x509_extensions' => 'v3', 'digest_alg' => 'sha256']) : false;
+    $cert = $csr ? openssl_csr_sign($csr, null, $key, (int) getenv('SECPAL_POSTGRES_TLS_DAYS'),
+        ['config' => $config, 'x509_extensions' => 'v3', 'digest_alg' => 'sha256']) : false;
     if (!$cert || !openssl_x509_export($cert, $pem) || !openssl_pkey_export($key, $private, null, ['config' => $config])) $fail();
     if (!unlink($config)) $fail();
     $values = ['api/app-key' => file_get_contents("$source/app-key"), 'api/app-previous-keys' => '',
@@ -143,6 +145,12 @@ trap 'handle_signal 143' TERM
 if [ "$(id -u)" -ne 0 ]; then
   fail
 fi
+
+case "$POSTGRES_TLS_PROFILE" in
+  disposable) POSTGRES_TLS_DAYS=2 ;;
+  persistent-lab) POSTGRES_TLS_DAYS=365 ;;
+  *) fail ;;
+esac
 
 case "$SECRET_DIR" in
   /*) ;;

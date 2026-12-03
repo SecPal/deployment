@@ -168,6 +168,7 @@ rewrite_unit() {
     temporary=$(mktemp "${path%/*}/.fresh.XXXXXXXX")
     awk -v ref="$fpm_ref" -v replace="$role" '
         /^Image=/ && (replace=="migrate" || replace=="secrets-init") {print "Image=" ref; next}
+        /^Environment=SECPAL_POSTGRES_TLS_PROFILE=/ && replace=="secrets-init" {next}
         /^\[Service\]/ {while (getline extra < "/dev/stdin" > 0) print extra}
         {print}
     ' "$path" > "$temporary" <<< "$(printf '%s\n' "$@")"
@@ -175,7 +176,8 @@ rewrite_unit() {
     chcon --reference="$path" "$temporary"
     mv -T -- "$temporary" "$path"
 }
-rewrite_unit secrets-init "Environment=SECPAL_FIXTURE_IDENTITY_ROOTS=$identity_root" "Volume=$identity.volume:$identity_root:rw,z"
+rewrite_unit secrets-init "Environment=SECPAL_POSTGRES_TLS_PROFILE=persistent-lab" \
+    "Environment=SECPAL_FIXTURE_IDENTITY_ROOTS=$identity_root" "Volume=$identity.volume:$identity_root:rw,z"
 restorecon "$units/$identity.volume"
 runtime systemctl --user daemon-reload
 runtime systemctl --user start "$slot-secrets-init.service"

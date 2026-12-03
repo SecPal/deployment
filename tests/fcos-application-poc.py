@@ -188,6 +188,8 @@ class ApplicationPoC(unittest.TestCase):
         )
         self.assertNotIn("[Install]", units[f"{PREFIX}-migrate.container"])
         self.assertNotIn("[Install]", units[f"{PREFIX}-secrets-init.container"])
+        self.assertIn("Environment=SECPAL_POSTGRES_TLS_PROFILE=persistent-lab",
+                      units[f"{PREFIX}-secrets-init.container"])
         self.assertIn("[Install]", units[f"{PREFIX}-gateway.container"])
         self.assertIn(
             f"{PREFIX}-postgres.volume", units[f"{PREFIX}-postgres.container"]
