@@ -1190,6 +1190,11 @@ main() {
                 backend_expiry "$(jq -er .backend.expires <<< "$next")" || deny
                 if ! matches "$next"; then
                     matches "$before" || deny
+                    if jq -e '.rollback == true' <<< "$prepared" >/dev/null; then
+                        backend_step rollback-compatibility backend_rollback_admitted "$prepared" "$previous" || deny
+                    elif ! jq -e '.rollback == false' <<< "$prepared" >/dev/null; then
+                        deny
+                    fi
                     singleton_roles || deny
                     if ! switch_backend "$next" "$migration_proof"; then
                         qualified_backend_database "$prepared" "$database" ||

@@ -1037,6 +1037,35 @@ class GuestContract(unittest.TestCase):
                                     capture_output=True, check=False)
             self.assertEqual(result.returncode == 0, admitted)
 
+    def test_backend_activation_checks_promised_rollback_before_switching(self):
+        source = self.guest.read_text()
+        _, remainder = source.split('            activate)\n', 1)
+        activate, _ = remainder.split('                ;;\n', 1)
+        command = r'''
+            source "$1"
+            prepared=$2
+            previous=previous
+            prior_expiry=$3
+            before=before
+            next='{"backend":{"expires":"2100-01-01T00:00:00Z"}}'
+            database=unchanged
+            migration_proof=
+            backend_field() { printf '%s\n' "$prior_expiry"; }
+            matches() { [[ $1 == "$before" ]]; }
+            singleton_roles() { return 0; }
+            switch_backend() { printf '%s\n' switched; }
+            qualified_backend_database() { return 0; }
+        ''' + activate
+        cases = (({"rollback": True}, "2100", True), ({"rollback": True}, "2000", False),
+                 ({"rollback": False}, "2000", True), ({"rollback": "true"}, "2100", False))
+        for record, expiry, allowed in cases:
+            with self.subTest(record=record, expiry=expiry):
+                result = subprocess.run(["bash", "-c", command, "test", self.guest, json.dumps(record),
+                                         f"{expiry}-01-01T00:00:00Z"],
+                                        capture_output=True, text=True, check=False)
+                self.assertEqual("switched" in result.stdout.splitlines(), allowed, result.stderr)
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
     def test_backend_guest_rejects_helper_bytes_absent_from_reviewed_source(self):
         command = ('source "$1"; peer=$2; revision="$3"; '
                    'stat() { printf "0 0 755\n"; }; '
