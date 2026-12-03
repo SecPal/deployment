@@ -66,8 +66,10 @@ rollback requires a qualified database state and leaves an applied migration
 in place. If the predecessor's recorded deadline has elapsed, the protected
 component comparison must still revalidate its scanner evidence for the
 same signed manifests and SPDX subjects. Actionable, new, or materially
-changed relevant predecessor findings block routine rollback. The original
-deadline and signed evidence remain intact. An unrecognized partial schema
+changed predecessor findings outside an applicable VEX decision block
+routine rollback. The comparison uses the original policy results authenticated
+by the signed pair receipt. The original deadline and signed evidence remain
+intact. An unrecognized partial schema
 change requires recovery.
 The browser-facing check uses the
 reference's same origin, verifies host-only cookies, and exercises login,

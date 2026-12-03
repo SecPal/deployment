@@ -255,7 +255,7 @@ def rollback_findings(result):
             }, sort_keys=True) for observation in finding["observations"]),
         }, sort_keys=True)
         for finding in result["findings"]
-        if finding["disposition"] in {"ACTIONABLE", "REVIEW_REQUIRED"}
+        if finding["disposition"] != "VEX_ACCEPTED"
     }
 
 
@@ -263,15 +263,16 @@ def qualify_api_rollback(before, evidence, qualification, observed_at, *, compar
     if observed_at < datetime.fromisoformat(before.expires):
         return
     # The protected comparison renews scanner evidence for the installed subject.
-    # The old signed evaluation supplies its previously qualified findings.
+    # The old signed receipt binds its previously qualified policy results.
     if comparison is None:
         comparison = publisher.admit_component_update(**evidence, observed_at=observed_at.isoformat())
-    historical = publisher.historical_component_policy(qualification, comparison.keys())
+    historical = publisher.historical_api_policy(qualification)
+    if comparison.keys() != historical.keys():
+        raise ValueError("incomplete historical API rollback platforms")
     for key, lane in comparison.items():
         fresh, old = lane["predecessor"], historical[key]
         if (fresh["subject"] != old["subject"] or fresh["syft"] != old["syft"]
                 or fresh["gate_state"] not in {"CLEAN", "REVIEW_REQUIRED"}
-                or old["evidence_health"]["state"] != "HEALTHY"
                 or rollback_findings(fresh) - rollback_findings(old)):
             raise ValueError("predecessor API rollback security qualification could not be refreshed")
 
@@ -333,6 +334,7 @@ def lane(repo, latest, target, baseline, posture, progress):
         if old_children is None:
             old_children, _, _, old_root = stack.enter_context(signed_runtime(target, before, current=False))
             binds(target, active, before, old_children)
+        old_material = old_root or (api_qualification_path(before) if target == "api" else None)
         children, publisher_run, attempt, native_root = stack.enter_context(signed_runtime(target, desired, current=True))
         # Rootless Podman enters its existing mount namespace during import.
         # Only the verified OCI tar is staged outside the service's private tmp.
@@ -369,7 +371,7 @@ def lane(repo, latest, target, baseline, posture, progress):
 
         def rollback_allowed(*, observed_at=None, comparison=None):
             if target == "api":
-                qualify_api_rollback(before, evidence, old_root / "qualification", observed_at or now(),
+                qualify_api_rollback(before, evidence, old_material / "qualification", observed_at or now(),
                                      comparison=comparison)
             if target == "api" and postgres_facts() not in (database, expected):
                 raise ValueError("reference rollback database differs from both qualified states")

@@ -37,35 +37,74 @@ class ReferenceContract(unittest.TestCase):
                 retained = api_qualification_path(work) / "qualification" / receipt.name
                 self.assertEqual(retained.read_text(), "original signed input")
 
-    def test_expired_api_rollback_requires_fresh_unchanged_predecessor_evidence(self):
+    def test_expired_api_rollback_uses_digest_bound_original_policy_on_both_platforms(self):
         now = datetime(2026, 12, 3, 10, tzinfo=timezone.utc)
         before = SimpleNamespace(expires="2026-12-03T07:01:58Z")
-        key = ("php-fpm", "linux/amd64")
         finding = {"identity": {"vulnerability": "CVE-2026-119170"},
                    "disposition": "REVIEW_REQUIRED", "observations": [{"scanner": "grype", "severity": "HIGH",
                    "observed_at": "old", "scanner_run_id": "old"}]}
-        historical = {key: {"subject": {"platform": key[1]}, "syft": {"spdx_digest": "same"},
-                            "gate_state": "REVIEW_REQUIRED",
-                            "evidence_health": {"state": "HEALTHY"}, "findings": [finding]}}
-        fresh = {key: {"predecessor": {**historical[key], "findings": [
-            {**finding, "observations": [{**finding["observations"][0], "observed_at": "fresh",
-                                          "scanner_run_id": "fresh"}]},
-        ]}}}
-        with patch("reference_update.publisher.admit_component_update", return_value=fresh) as admit:
-            with patch("reference_update.publisher.historical_component_policy", return_value=historical) as history:
-                qualify_api_rollback(before, {}, "signed-qualification", now)
+        qualified_at = "2026-12-02T10:00:00Z"
+        images = {"php-fpm": {"platforms": []}, "nginx": {"platforms": []}}
+        fresh = {}
+        with TemporaryDirectory() as name:
+            qualification = Path(name)
+            for index, role in enumerate(images):
+                for native, arch in enumerate(("amd64", "arm64")):
+                    platform = "linux/" + arch
+                    digest = f"sha256:{index * 2 + native:064x}"
+                    directory = qualification / role / arch
+                    directory.mkdir(parents=True)
+                    result = {"subject": {"platform": platform, "oci_digest": digest},
+                              "syft": {"spdx_digest": digest}, "evaluated_at": qualified_at,
+                              "gate_state": "REVIEW_REQUIRED" if role == "php-fpm" else "CLEAN",
+                              "evidence_health": {"state": "HEALTHY"},
+                              "findings": [finding] if role == "php-fpm" else []}
+                    canonical = json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+                    images[role]["platforms"].append({
+                        "subject": {"platform": platform, "manifest_digest": digest}, "sbom_sha256": digest,
+                        "policy_sha256": "sha256:" + hashlib.sha256(canonical).hexdigest(),
+                    })
+                    (directory / "policy-result.json").write_text(json.dumps({**result, "evaluated_at": "earlier"}))
+                    fresh[role, platform] = {"predecessor": {**result, "findings": [
+                        {**item, "observations": [{**item["observations"][0], "observed_at": "fresh",
+                                                  "scanner_run_id": "fresh"}]}
+                        for item in result["findings"]
+                    ]}}
+            (qualification / "unpublished-runtime-pair.json").write_text(json.dumps({
+                "generated_at": qualified_at, "images": images,
+            }))
+            with patch("reference_update.publisher.admit_component_update", return_value=fresh) as admit:
+                qualify_api_rollback(before, {}, qualification, now)
                 admit.assert_called_once_with(observed_at=now.isoformat())
-                history.assert_called_once_with("signed-qualification", fresh.keys())
-                fresh[key]["predecessor"]["findings"][0]["observations"][0]["severity"] = "CRITICAL"
-                with self.assertRaisesRegex(ValueError, "predecessor API rollback"):
-                    qualify_api_rollback(before, {}, "signed-qualification", now)
-                fresh[key]["predecessor"]["gate_state"] = "ACTIONABLE"
-                with self.assertRaisesRegex(ValueError, "predecessor API rollback"):
-                    qualify_api_rollback(before, {}, "signed-qualification", now)
-            before.expires = "2026-12-03T11:00:00Z"
-            with patch("reference_update.publisher.historical_component_policy") as history:
-                qualify_api_rollback(before, {}, "signed-qualification", now, comparison=fresh)
-                history.assert_not_called()
+
+            predecessor = fresh["php-fpm", "linux/amd64"]["predecessor"]
+            predecessor["findings"].append({**finding, "disposition": "NON_ACTIONABLE_OBSERVED"})
+            with self.assertRaisesRegex(ValueError, "predecessor API rollback"):
+                qualify_api_rollback(before, {}, qualification, now, comparison=fresh)
+            predecessor["findings"].pop()
+            observation = predecessor["findings"][0]["observations"][0]
+            observation["severity"] = "CRITICAL"
+            with self.assertRaisesRegex(ValueError, "predecessor API rollback"):
+                qualify_api_rollback(before, {}, qualification, now, comparison=fresh)
+            observation["severity"] = "HIGH"
+            predecessor["gate_state"] = "ACTIONABLE"
+            with self.assertRaisesRegex(ValueError, "predecessor API rollback"):
+                qualify_api_rollback(before, {}, qualification, now, comparison=fresh)
+            predecessor["gate_state"] = "REVIEW_REQUIRED"
+
+            path = qualification / "php-fpm/arm64/policy-result.json"
+            corrupted = json.loads(path.read_bytes())
+            corrupted["subject"]["oci_digest"] = "sha256:" + "a" * 64
+            path.write_text(json.dumps(corrupted))
+            with self.assertRaisesRegex(ValueError, "historical API policy result"):
+                qualify_api_rollback(before, {}, qualification, now, comparison=fresh)
+
+    def test_fresh_api_rollback_does_not_read_historical_policy(self):
+        now = datetime(2026, 12, 3, 10, tzinfo=timezone.utc)
+        before = SimpleNamespace(expires="2026-12-03T11:00:00Z")
+        with patch("reference_update.publisher.historical_api_policy") as history:
+            qualify_api_rollback(before, {}, None, now, comparison={})
+            history.assert_not_called()
 
     def test_reference_forge_uses_existing_artifact_identity_for_one_authenticated_get(self):
         endpoint = "repos/SecPal/deployment/branches/main"
