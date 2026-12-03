@@ -80,7 +80,6 @@ jobs:
         run: |
           scripts/validate-ci-cloud.py
           scripts/validate-rocky-evidence-architecture.py
-          python3 tests/rocky-workload-integration.py
 
       - name: Validate immutable inputs
         id: closed

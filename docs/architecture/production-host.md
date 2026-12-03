@@ -15,8 +15,8 @@ qualification.
 This document defines the host facts and qualification for the previous
 Rocky Linux 10.2 reference. The retained native contract and its evidence use
 SELinux Enforcing, rootless Podman, systemd-user and native Quadlet on that
-specific platform. The original source and recovery boundaries are linked from
-[Retained Rocky cloud recovery](../rocky-cloud-qualification.md).
+specific platform. The [cloud recovery procedure](../rocky-cloud-qualification.md)
+covers retained provider resources.
 
 The checked-in host-fact documents use schema version 2 and
 `evidence_class: synthetic`. They prove parser and admission
