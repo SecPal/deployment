@@ -35,15 +35,14 @@ def fixture_unit(source, role):
     HTTP-only fixture preserves each role's production network and publisher.
     Its synthetic API response grants no PostgreSQL or product-readiness claim.
     """
-    if (role not in BACKENDS or [line for line in source.splitlines() if line.startswith('PublishPort=')]
-            != [BACKENDS[role].publication]):
-        raise ValueError('reviewed product publication')
-    networks = [line for line in source.splitlines() if line.startswith('Network=')]
-    if (any(line in ('Network=host', 'Network=host:') for line in networks)
-            or role == 'frontend' and (networks != ['Network=secpal-edge.network']
-                                       or any(line.startswith('AddHost=') for line in source.splitlines()))):
-        raise ValueError('reviewed product network authority')
-    lines = [line for line in source.splitlines() if not line.startswith((
+    source_lines = source.splitlines()
+    publications = [line for line in source_lines if line.startswith("PublishPort=")]
+    if role not in BACKENDS or publications != [BACKENDS[role].publication]:
+        raise ValueError("reviewed product publication")
+    networks = [line for line in source_lines if line.startswith("Network=")]
+    if networks != ["Network=secpal-edge.network"] or any(line.startswith("AddHost=") for line in source_lines):
+        raise ValueError("reviewed product network authority")
+    lines = [line for line in source_lines if not line.startswith((
         'Requires=', 'After=', 'PartOf=', 'ExecStartPre=', 'Environment=',
         'Mount=type=bind,', 'Volume=secpal-fpm.volume:', 'Health', 'Notify=', 'LogDriver=', 'LogOpt='))]
     if role == "frontend":
