@@ -155,6 +155,31 @@ jobs:
             "$PWD/.fcos-schema-evidence/scripts/secpal-evidence-architecture.py"
           bash tests/fcos-lab-postgres-tls-native.sh "$image"
 
+      - name: Rehearse the exact API consumption transition on native ARM64
+        if: matrix.architecture == 'arm64'
+        env:
+          SECPAL_REHEARSAL_VALIDATOR: ${{ github.workspace }}/.fcos-schema-evidence/scripts/secpal-evidence-architecture.py
+        run: |
+          set -euo pipefail
+          proof="$(mktemp -d "$RUNNER_TEMP/secpal-api-migration.XXXXXXXX")"
+          trap 'rm -rf -- "$proof"' EXIT
+          fixture="$PWD/tests/fixtures/api-consumption-rehearsal"
+          if ! bash "$fixture/run.sh" "$PWD" "$fixture" "$proof/result" > "$proof/run.log" 2>&1; then
+            tail -80 "$proof/run.log"
+            exit 1
+          fi
+          grep -F 'Exact arm64' "$proof/run.log"
+          cd "$proof/result"
+          printf '%s\n' 'Migrations applied in the disposable restore'
+          cat expected-migrations
+          printf '%s\n' 'Schema and ledger witnesses'
+          sha256sum before-schema.sql after-schema.sql before-ledger.json after-ledger.json
+          printf '%s\n' 'TLS and authority checks'
+          jq -c '{tls, probes:(.denied|length)}' before-authority.json restored-authority.json \
+            successor-authority.json rollback-authority.json
+          printf '%s\n' 'Verified successor rows retained during image recovery'
+          cat rollback-additions.json
+
       - name: Prove disposable rootless runtime native lifecycle
         env:
           SECPAL_REQUIRE_NATIVE_LIFECYCLE: "1"

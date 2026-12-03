@@ -1,0 +1,28 @@
+{
+  "images": {
+    "nginx": {
+      "platforms": [
+        {
+          "platform": "linux/arm64",
+          "manifest_digest": "sha256:4d8d7e5dac801135d74d8b85ae83027f5d311e8bb287203684d8ebc880d9a1e6",
+          "config_digest": "sha256:27ed4c4139c1dfc4af3beecd10108155582139e7bd20d69c919cc91fe37c0fa0",
+          "labels": {
+            "org.opencontainers.image.revision": "eedacc0fc66a4bd59ded0fc8b71b8e9490c2c946"
+          }
+        }
+      ]
+    },
+    "php-fpm": {
+      "platforms": [
+        {
+          "platform": "linux/arm64",
+          "manifest_digest": "sha256:5d05d139590d7a60498d88eeee6daba9861868e338dc7969f4f6c34dd5f1109c",
+          "config_digest": "sha256:a0af1eecafb0deb7f430ffcc37e0bdd3133a68da9eaad56f9854ba1220f7cf4b",
+          "labels": {
+            "org.opencontainers.image.revision": "eedacc0fc66a4bd59ded0fc8b71b8e9490c2c946"
+          }
+        }
+      ]
+    }
+  }
+}
