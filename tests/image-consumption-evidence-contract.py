@@ -63,6 +63,8 @@ def validate_evidence(root: Path) -> None:
                 runtime["API_PAIR_IMAGE"],
                 runtime["API_SOURCE_COMMIT"],
                 runtime["API_VEX_EXPIRES_AT"],
+                "https://github.com/SecPal/api/actions/runs/46934457704/attempts/1",
+                "https://github.com/SecPal/deployment/issues/93#issuecomment-7384721360",
                 "https://github.com/SecPal/api/actions/runs/42987289933/attempts/2",
                 "python3 scripts/quadlet-integration.py",
             ),
