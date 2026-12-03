@@ -797,6 +797,58 @@ reboot. Verify SELinux and rootless Podman/Quadlet before assigning a workload.
 Use the scoped helper's installed runbook at
 `/usr/local/share/doc/secpal-test-network/README.txt`.
 
+Before workload assignment, run this read-only check on the installed host
+as part of host provisioning acceptance. Attach its output to the existing
+private host acceptance evidence for the installation, alongside the native
+architecture, image digest and installation identity. The workload guest
+`accept` operation remains a separate health check.
+
+```bash
+set -euo pipefail
+boot_source=$(findmnt --mountpoint /boot --noheadings --output SOURCE)
+read -r type partition_bytes < <(lsblk -dnbo TYPE,SIZE "$boot_source")
+read -r df_source filesystem_bytes available_bytes target < <(
+  df -B1 --output=source,size,avail,target /boot | tail -n 1
+)
+[[ $type == part && $target == /boot && $df_source -ef $boot_source ]]
+[[ $partition_bytes =~ ^[0-9]+$ && $filesystem_bytes =~ ^[0-9]+$ ]]
+[[ $available_bytes =~ ^[0-9]+$ ]]
+(( partition_bytes >= filesystem_bytes && filesystem_bytes > 0 ))
+(( filesystem_bytes >= available_bytes ))
+layout=smaller-than-1-GiB
+if (( partition_bytes >= 1073741824 )); then layout=at-least-1-GiB; fi
+printf 'mount=/boot\npartition_bytes=%s\nfilesystem_bytes=%s\navailable_bytes=%s\nlayout=%s\n' \
+  "$partition_bytes" "$filesystem_bytes" "$available_bytes" "$layout"
+```
+
+Require a successful check and compare the record with the admitted native
+image, boot mode and preserved partitions. The 1 GiB target applies to the
+partition size reported by `lsblk`. Filesystem capacity and available bytes
+are separate measurements. For the smaller stock layout, record that
+exception and confirm the applicable boot-space monitoring before accepting
+the host.
+
+Use the signed Stable Metal image layout for new x86_64 and aarch64
+installations until a larger supported layout has been qualified on both
+architectures. The stock [x86_64 layout] and [aarch64 layout] both provide a
+384 MiB boot partition immediately before root. Ignition can resize an
+existing partition into adjacent space and cannot move that following
+partition. The installer options `--save-partlabel` and `--save-partindex`
+preserve only existing partitions selected by the supplied label globs or
+partition numbers and ranges. Match the retained partitions against the
+installation plan before installing. The options cannot resize the image's
+boot partition. Moving the root boundary and reconstructing the boot layout
+would require a separate installation procedure and boot qualification for
+each architecture. Track the stock-image change in [FCOS #1465] and the
+resize procedure in [FCOS documentation #410]. The [FCOS storage documentation]
+describes the supported partitioning and preservation options.
+
+[x86_64 layout]: https://github.com/coreos/fedora-coreos-config/blob/0d0a7dd5e291cb6f74f815be6545a4a673f0959d/overlay.d/10disk-images/usr/lib/image-builder/bootc/x86_64.yaml#L35-L40
+[aarch64 layout]: https://github.com/coreos/fedora-coreos-config/blob/0d0a7dd5e291cb6f74f815be6545a4a673f0959d/overlay.d/10disk-images/usr/lib/image-builder/bootc/aarch64.yaml#L35-L40
+[FCOS #1465]: https://github.com/coreos/fedora-coreos-tracker/issues/1465
+[FCOS documentation #410]: https://github.com/coreos/fedora-coreos-docs/issues/410
+[FCOS storage documentation]: https://docs.fedoraproject.org/en-US/fedora-coreos/storage/
+
 ### Inputs that must survive the old secpal.dev
 
 Make the following checks from a separate, authorized workstation or
