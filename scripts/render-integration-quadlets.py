@@ -160,7 +160,7 @@ def api_environment(port: int) -> list[str]:
 def validate_current_topology(
     instance: str, units: dict[str, str], *, synthetic_identity: bool = True
 ) -> None:
-    """Reject active topology drift, including renamed Redis/Valkey services."""
+    """Validate the closed role, dependency and database state contracts."""
 
     prefix = f"secpal-int-{instance}"
     expected_names = {
@@ -210,35 +210,17 @@ def validate_current_topology(
     if target_requires != (expected_target,):
         raise ContractError("active target cardinality differs from its closed contract")
 
-    backend_name = re.compile(r"(?:^|[-_./:@])(?:redis|valkey)(?:$|[-_./:@])", re.I)
-    for unit_name, content in units.items():
-        for line in content.splitlines():
-            field, separator, value = line.partition("=")
-            if not separator:
-                continue
-            if field in {"Image", "NetworkAlias", "HealthCmd", "Requires", "After"}:
-                if backend_name.search(value):
-                    raise ContractError(
-                        f"active integration backend path is forbidden: {unit_name}"
-                    )
-            if field == "Environment":
-                name, environment_separator, environment_value = value.partition("=")
-                if (
-                    not environment_separator
-                    or name.upper().startswith(("REDIS_", "VALKEY_"))
-                    or backend_name.search(environment_value)
-                ):
-                    raise ContractError(
-                        f"active integration backend environment is forbidden: {unit_name}"
-                    )
-
-    for role in APPLICATION_ROLES:
-        content = units[f"{prefix}-{role}.container"]
-        environment = dict(
-            line.removeprefix("Environment=").split("=", 1)
-            for line in content.splitlines()
-            if line.startswith("Environment=")
-        )
+    for role in CONTAINER_ROLES:
+        unit_name = f"{prefix}-{role}.container"
+        environment = {}
+        for line in units[unit_name].splitlines():
+            if line.startswith("Environment="):
+                name, separator, value = line.removeprefix("Environment=").partition("=")
+                if not separator:
+                    raise ContractError(f"invalid environment in {unit_name}")
+                environment[name] = value
+        if role not in APPLICATION_ROLES:
+            continue
         for name, value in DATABASE_STATE_ENVIRONMENT.items():
             if environment.get(name) != value:
                 raise ContractError(

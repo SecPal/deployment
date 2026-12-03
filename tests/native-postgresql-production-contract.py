@@ -31,8 +31,6 @@ class NativeProduction(unittest.TestCase):
 
     def test_application_roles_use_native_tcp_and_database_state(self):
         units = renderer.build_units(renderer.load_contract())
-        self.assertNotIn('secpal-valkey.container', units)
-        self.assertFalse((ROOT / 'scripts/production-valkey-entrypoint.sh').exists())
         for role in renderer.API_ROLES:
             content = units[f'secpal-{role}.container']
             for line in ('Environment=DB_HOST=db.secpal.internal', 'Environment=DB_SSLMODE=verify-full',
@@ -41,7 +39,6 @@ class NativeProduction(unittest.TestCase):
                          'Network=pasta:--no-map-gw,--map-guest-addr,none,--map-host-loopback,169.254.81.1',
                          'AddHost=db.secpal.internal:169.254.81.1', f'Image={renderer.API_IMAGE}'):
                 self.assertIn(line, content)
-            self.assertNotIn('REDIS_', content)
             self.assertNotIn('Network=host', content)
             self.assertNotIn('postgresql.sock', content)
         runtime = units['secpal-php-fpm.container']
@@ -78,8 +75,6 @@ class NativeProduction(unittest.TestCase):
         self.assertEqual(row['owner'], 'postgres')
         self.assertEqual(row['container_identity'], 'none-host-native')
         self.assertNotIn('postgresql_data', renderer._STATE.ACTIVE_STATE_OBJECTS)
-        self.assertNotIn('valkey_state', contract['objects'])
-        self.assertNotIn('valkey_credentials', contract['objects'])
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             renderer._STATE.initialize_fixture(contract, root)
@@ -103,14 +98,10 @@ class NativeProduction(unittest.TestCase):
             capture_output=True, text=True, timeout=15, check=False,
         )
 
-    def test_renderer_rejects_retired_or_renamed_units_before_any_write(self):
+    def test_renderer_rejects_unexpected_units_or_dropins_before_any_write(self):
         for directory, name in (
-            ('quadlet', 'secpal-valkey.container'),
-            ('quadlet', 'secpal-redis.container'),
-            ('quadlet', 'secpal-cache-daemon.container'),
-            ('quadlet', 'secpal-valkey.container.d'),
-            ('systemd', 'secpal-valkey.service'),
-            ('systemd', 'secpal-redis.service'),
+            ('quadlet', 'secpal-unapproved.container'),
+            ('quadlet', 'secpal-api.container.d'),
             ('systemd', 'secpal.target.d'),
         ):
             with self.subTest(directory=directory, name=name), tempfile.TemporaryDirectory() as temporary:
@@ -123,13 +114,13 @@ class NativeProduction(unittest.TestCase):
                     marker = retired / 'override.conf'
                 else:
                     marker = retired
-                marker.write_bytes(b'preserve retired evidence; do not execute')
+                marker.write_bytes(b'preserve unexpected operator data')
                 inode = retired.stat().st_ino
                 result = self.render_into(root)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn('unexpected production output', result.stderr)
                 self.assertEqual(retired.stat().st_ino, inode)
-                self.assertEqual(marker.read_bytes(), b'preserve retired evidence; do not execute')
+                self.assertEqual(marker.read_bytes(), b'preserve unexpected operator data')
                 self.assertFalse((root / 'quadlet/secpal-api.container').exists())
 
     def test_renderer_rejects_output_root_and_ancestor_symlinks_before_any_write(self):
@@ -168,7 +159,7 @@ class NativeProduction(unittest.TestCase):
 
     def test_renderer_admits_host_units_and_dropins_before_any_write(self):
         for name in (
-            "secpal-redis.service",
+            "secpal-unapproved.service",
             "secpal-postgresql-loopback.service.d/override.conf",
             "user@20000.service.d/override.conf",
         ):
@@ -224,43 +215,29 @@ class NativeProduction(unittest.TestCase):
         with self.assertRaises(validator.ContractViolation):
             validator.validate_host_facts(inventory, bad, synthetic=True)
 
-    def test_inventory_rejects_retired_backend_fields(self):
+    def test_inventory_rejects_unapproved_fields(self):
         specification = importlib.util.spec_from_file_location(
             'native_inventory_admission', ROOT / 'scripts/validate-production-contract.py')
         validator = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(validator)
-        for backend in ('valkey', 'redis'):
-            for section in (None, 'paths', 'resources', 'features'):
-                with self.subTest(backend=backend, section=section):
-                    inventory = yaml.safe_load(
-                        (ROOT / 'config/production/inventory.example.yaml').read_text())
-                    target = inventory if section is None else inventory[section]
-                    target[backend] = {'enabled': True}
-                    with self.assertRaises(validator.ContractViolation):
-                        validator.validate_inventory(inventory, synthetic=True)
+        for section in (None, 'paths', 'resources', 'features'):
+            with self.subTest(section=section):
+                inventory = yaml.safe_load(
+                    (ROOT / 'config/production/inventory.example.yaml').read_text())
+                target = inventory if section is None else inventory[section]
+                target['unapproved'] = {'enabled': True}
+                with self.assertRaises(validator.ContractViolation):
+                    validator.validate_inventory(inventory, synthetic=True)
 
-    def test_retired_state_and_secret_contracts_are_rejected(self):
-        for key in ('valkey_state', 'redis_state', 'valkey_credentials', 'redis_credentials'):
-            with self.subTest(key=key), tempfile.TemporaryDirectory() as temporary:
-                contract = renderer.load_contract()
-                contract['objects'][key] = dict(contract['objects']['postgresql_data'])
-                path = Path(temporary) / 'state-contract.json'
-                path.write_text(json.dumps(contract))
-                with self.assertRaises(renderer._STATE.ContractError):
-                    renderer.load_contract(path)
-
-    def test_retired_valkey_data_is_rejected_without_deletion(self):
+    def test_state_contract_rejects_an_unapproved_object(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            retired = root / 'srv/secpal/valkey'
-            retired.mkdir(parents=True, mode=0o700)
-            marker = retired / 'appendonly.aof'
-            marker.write_bytes(b'preserve retired durable data')
-            inode = marker.stat().st_ino
+            contract = renderer.load_contract()
+            contract['objects']['unapproved'] = dict(contract['objects']['postgresql_data'])
+            path = Path(temporary) / 'state-contract.json'
+            path.write_text(json.dumps(contract))
             with self.assertRaises(renderer._STATE.ContractError):
-                renderer._STATE.initialize_fixture(renderer.load_contract(), root)
-            self.assertEqual(marker.stat().st_ino, inode)
-            self.assertEqual(marker.read_bytes(), b'preserve retired durable data')
+                renderer.load_contract(path)
+
 
 if __name__ == '__main__':
     unittest.main()

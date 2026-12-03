@@ -154,10 +154,6 @@ class WorkloadLayerTests(unittest.TestCase):
             source = self.collector.expected_generated_source(instance, logical_name)
             Draft202012Validator(defs["generatedServiceName"]).validate(service)
             Draft202012Validator(defs["quadletSourcePath"]).validate(str(source))
-        for rejected in ("secpal-int-aaaaaaaaaaaa-valkey.container", "obsolete.service"):
-            # Closed role identity is enforced by admission even when a broad
-            # structural name pattern can parse the representation.
-            self.assertNotIn(rejected, self.collector.expected_unit_names(instance))
 
     def test_current_representation_normalizes_into_accepted_pipeline(self) -> None:
         observations = self.workload_fixture.valid_observations()
@@ -193,8 +189,7 @@ class WorkloadLayerTests(unittest.TestCase):
 
     def test_semantic_mutations_fail_at_controller_admission(self) -> None:
         mutations = {
-            "unknown_role": lambda x: x["live"]["containers"][0].update(role="valkey"),
-            "obsolete_role": lambda x: x["live"]["containers"][0].update(role="worker"),
+            "unknown_role": lambda x: x["live"]["containers"][0].update(role="unapproved"),
             "wrong_image": lambda x: x["live"]["containers"][0].update(
                 image_digest="sha256:" + "0" * 64
             ),

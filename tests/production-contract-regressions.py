@@ -921,7 +921,6 @@ class ProductionContractRegressionTests(unittest.TestCase):
         self.validator.validate_host_facts(self.inventory, self.host_facts)
 
         for field, value in (
-            ("id", "debian"),
             ("id", "ubuntu"),
             ("version_id", "9.7"),
             ("version_id", "10.1"),

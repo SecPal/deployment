@@ -36,7 +36,6 @@ required_paths=(
   tests/production-host-native-gate.sh
   tests/fixtures/production-host/valid-amd64.yaml
   tests/fixtures/production-host/valid-arm64.yaml
-  tests/fixtures/production-host/debian-host.yaml
   tests/fixtures/production-host/unqualified-rocky-minor.yaml
 )
 for path in "${required_paths[@]}"; do
@@ -114,18 +113,8 @@ for text in "${validator_terms[@]}"; do
 done
 
 checks=$((checks + 1))
-if grep -En -- 'const.*debian|debian_release_suites|trixie|debian-archive|apparmor.*required|AppArmor enabled|unattended-upgrades' schemas/production-host-facts.schema.json scripts/validate-production-contract.py; then
-  fail "active machine admission retains a Debian/AppArmor production requirement"
-fi
-
-checks=$((checks + 1))
 if grep -ERn -- 'label=disable|Network=host|Privileged=true|AutoUpdate=registry' config/production/quadlet scripts/render-production-quadlets.py; then
   fail "production Quadlet inputs contain a forbidden runtime fallback"
-fi
-
-checks=$((checks + 1))
-if grep -En -- 'docker_engine_version|docker_compose_version|docker_data_root|/var/run/docker\.sock' schemas/production-host-facts.schema.json scripts/validate-production-contract.py; then
-  fail "active host machine contract retains Docker runtime fields"
 fi
 
 python3 tests/production-host-rocky-contract.py

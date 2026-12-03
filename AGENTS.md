@@ -129,8 +129,7 @@ Never print secret values to logs.
 - CrowdSec integration follows ADR-019's mode-specific boundaries and remains
   outside product containers.
 - PostgreSQL and private file storage require explicit backup contracts.
-- Valkey is absent from the current production baseline; PostgreSQL-backed state
-  remains authoritative unless a later evidence-backed decision changes it.
+- PostgreSQL is authoritative for application cache, queue and session state.
 
 ## Communication
 

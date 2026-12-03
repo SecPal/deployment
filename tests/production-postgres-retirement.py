@@ -639,7 +639,7 @@ jobs:
 from integration_runtime_contract import POSTGRES_FIXTURE
 if os.environ.get(\"SECPAL_DATABASE_MODE\"):
     units[\"secpal-database.container\"] = common_container(
-        contract, \"valkey\", POSTGRES_FIXTURE.image, instance=\"database\"
+        contract, \"database\", POSTGRES_FIXTURE.image, instance=\"database\"
     )
 """
         self.assertNotEqual(
@@ -651,7 +651,7 @@ import integration_runtime_contract as runtime_contract
 DATABASE_IMAGE = runtime_contract.POSTGRES_FIXTURE.image
 if os.environ.get(\"SECPAL_DATABASE_MODE\"):
     units[\"secpal-database.container\"] = common_container(
-        contract, \"valkey\", DATABASE_IMAGE, instance=\"database\"
+        contract, \"database\", DATABASE_IMAGE, instance=\"database\"
     )
 """
         self.assertNotEqual(

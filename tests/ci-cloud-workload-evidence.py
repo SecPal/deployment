@@ -775,7 +775,7 @@ class WorkloadEvidenceTests(unittest.TestCase):
         self.collector.COLLECTOR_PODMAN_SCOPE_UNITS.clear()
         self.collector.COLLECTOR_PODMAN_SCOPE_TRACKING_COMPLETE = True
 
-    def test_cloud_inventory_uses_current_no_valkey_integration_contract(self) -> None:
+    def test_cloud_inventory_uses_current_integration_roles(self) -> None:
         expected_roles = (
             "secrets-init",
             "postgres",
@@ -790,9 +790,6 @@ class WorkloadEvidenceTests(unittest.TestCase):
         )
         self.assertEqual(expected_roles, self.collector.ROLES)
         self.assertEqual(expected_roles, tuple(self.collector.ROLE_CONTRACTS))
-        self.assertNotIn(
-            "D1A_", COLLECTOR_PATH.read_text(encoding="utf-8")
-        )
 
     def test_trusted_image_admission_agrees_with_current_integration_owner(self) -> None:
         spec = importlib.util.spec_from_file_location(
