@@ -308,9 +308,16 @@ ownership and grants for drift detection; the cross-host rehearsal must
 check those permissions explicitly.
 
 Before stopping any service, the guest checks the exact predecessor
-qualification for releases that require rollback. An expired qualification
-halts that switch. Releases with a reviewed forward-only recovery path
-express that decision with `rollback: null` in their compatibility record.
+qualification for releases that require rollback. When the exact installed archive's original qualification has expired, the
+controller sends its retained signed receipt and historical normalized
+policy results through the existing prepare request. The guest verifies the
+receipt and both native platform bindings, and re-evaluates the protected
+installed-subject evidence using the same offline policy and comparison rules
+as the public reference. It checks the result before preparing, before
+activation, and before restoring the predecessor. An adverse finding change,
+stale evidence, or an incompatible database leaves rollback ineligible.
+Releases with a reviewed forward-only recovery path express that decision with
+`rollback: null` in their compatibility record.
 
 Activation stops API HTTP, the workers, scheduler and FPM before updating
 their image references. It starts FPM before API HTTP and the background
@@ -418,8 +425,15 @@ before installing the exact reviewed source revision.
    administrator's protected transfer directory. Stage the checksum-verified native
    GitHub CLI described below on the controller for each architecture and
    transfer the appropriate executable as `/secure/gh`. The helper checks the native
-   executable digest before each attestation. The guest does not need
-   Python or GitHub credentials.
+   executable digest before each attestation. The guest uses no GitHub credentials.
+   For expired API predecessor refresh, install `fcos_lab_rollout_adapter.py`,
+   `fcos_lab_rollout.py`, `image_attestation_runtime.py`, and
+   `fcos-lab-release-paths.txt` as root-owned mode-0644 files under
+   `/usr/local/libexec/secpal-fcos-lab-rollout`. Use the same reviewed
+   governance checkout and locked Python environment described for the controller
+   below, installed under that directory as `governance` and `policy-venv`.
+   Confirm their contents are administrator-owned and immutable to the workload
+   and SSH accounts. Keep the existing guest lock and protocol entry point.
 
    ```sh
    guest_lib=/usr/local/libexec/secpal-fcos-lab-rollout

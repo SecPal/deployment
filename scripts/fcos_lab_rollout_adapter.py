@@ -45,6 +45,7 @@ DIGEST = r"sha256:[0-9a-f]{64}"
 IMAGE = "ghcr.io/secpal/frontend"
 API_IMAGE = "ghcr.io/secpal/api"
 API_ARCHIVE = "oci-archive-v1"
+API_ARCHIVE_ROLLBACK = API_ARCHIVE + " rollback"
 HOTFIX_BRANCH = "security/deployment-93-openssl-composer-native"
 HOTFIX_BASELINE = "abb3bed3db54aa20335e054342ffa5f55b09b1be"
 HOTFIX_SOURCE = None
@@ -658,7 +659,7 @@ def make_oci_archive(layout, child, path):
 def write_archive_request(output, transport, request, paths, images):
     proof = b"".join(base64.b64encode(path.read_bytes()) + b"\n" for path in paths)
     sizes = tuple(path.stat().st_size for path in images)
-    expected = {API_ARCHIVE: (3, 2), FRONTEND_ARCHIVE: (4, 1)}
+    expected = {API_ARCHIVE: (3, 2), API_ARCHIVE_ROLLBACK: (6, 2), FRONTEND_ARCHIVE: (4, 1)}
     if (expected.get(transport) != (len(paths), len(sizes)) or len(proof) > 2097152
             or not all(0 < size <= ARCHIVE_MAX for size in sizes)):
         raise ValueError("archived component input exceeds the guest limit")
@@ -672,11 +673,13 @@ def write_archive_request(output, transport, request, paths, images):
     output.seek(0)
 
 
-def write_backend_archive_request(output, host, platform, release, previous, backend, qualification, images):
+def write_backend_archive_request(output, host, platform, release, previous, backend, qualification, images,
+                                  *, history=()):
     paths = tuple(qualification / name for name in (
         "unpublished-runtime-pair.json", "bundle.jsonl", "source-security.json"))
     request = request_line("prepare", host, platform, release, previous, backend.pair)
-    write_archive_request(output, API_ARCHIVE, request, paths, images)
+    transport = API_ARCHIVE_ROLLBACK if history else API_ARCHIVE
+    write_archive_request(output, transport, request, paths + history, images)
 
 
 def retained_archive(product, pin):
@@ -858,24 +861,27 @@ def archived_frontend_evidence(repo, release, previous, evidence_revision):
     return protected_comparison(repo, evidence_revision, "frontend", active, proposed)
 
 
-def protected_comparison(repo, release, component, active, proposed):
-    def evaluations(side):
-        evidence = {}
-        for role, platform in sorted(proposed):
-            arch = platform.removeprefix("linux/")
-            leaf = f"{arch}-{side}.json" if component == "frontend" else f"{role}-{arch}-{side}.json"
-            path = f"config/quadlet/fcos-lab-rollout/{component}-security/{leaf}"
-            entry = git(repo, "ls-tree", release.revision, "--", path)
-            if not entry.startswith(b"100644 blob "):
-                raise ValueError(f"missing protected {component} comparison evidence")
-            size = int(git(repo, "cat-file", "-s", f"{release.revision}:{path}"))
-            if not 0 < size <= 1024**2:
-                raise ValueError(f"{component} comparison evidence exceeds the supported limit")
-            evidence[role, platform] = json.loads(git(repo, "show", f"{release.revision}:{path}"))
-        return evidence
+def protected_evaluations(repo, release, component, subjects, side):
+    evidence = {}
+    for role, platform in sorted(subjects):
+        arch = platform.removeprefix("linux/")
+        leaf = f"{arch}-{side}.json" if component == "frontend" else f"{role}-{arch}-{side}.json"
+        path = f"config/quadlet/fcos-lab-rollout/{component}-security/{leaf}"
+        entry = git(repo, "ls-tree", release.revision, "--", path)
+        if not entry.startswith(b"100644 blob "):
+            raise ValueError(f"missing protected {component} comparison evidence")
+        size = int(git(repo, "cat-file", "-s", f"{release.revision}:{path}"))
+        if not 0 < size <= 1024**2:
+            raise ValueError(f"{component} comparison evidence exceeds the supported limit")
+        evidence[role, platform] = json.loads(git(repo, "show", f"{release.revision}:{path}"))
+    return evidence
 
-    return {"installed": active, "proposed": proposed, "previous": evaluations("installed"),
-            "candidate": evaluations("candidate"), "exposure_unchanged": True}
+
+def protected_comparison(repo, release, component, active, proposed):
+    return {"installed": active, "proposed": proposed,
+            "previous": protected_evaluations(repo, release, component, active, "installed"),
+            "candidate": protected_evaluations(repo, release, component, proposed, "candidate"),
+            "exposure_unchanged": True}
 
 
 def archived_component_evidence(repo, release, previous, protected_main):
@@ -989,7 +995,7 @@ def api_native_attempt(pair, platform, attempt):
     return producing_attempt
 
 
-def prepare_archived_backend(ssh, host, platform, release, previous, backend):
+def prepare_archived_backend(ssh, host, platform, release, previous, backend, old_backend, require_rollback):
     from fcos_lab_scan import component_archive
 
     with component_archive("api", backend, TOOLS / "gh", current=True, preserve=True) as (root, material):
@@ -999,7 +1005,23 @@ def prepare_archived_backend(ssh, host, platform, release, previous, backend):
             child, native, _ = material[role, platform]
             make_oci_archive(native / "image", child, archive)
         with tempfile.TemporaryFile() as wire:
-            write_backend_archive_request(wire, host, platform, release, previous, backend, root / "qualification", archives)
+            history = ()
+            if require_rollback and datetime.now(timezone.utc) >= datetime.fromisoformat(old_backend.expires):
+                if old_backend.transport != API_ARCHIVE:
+                    raise ValueError("the installed rollback qualification cannot be refreshed from an archive")
+                retained = retained_archive("api", old_backend)
+                with verified_backend_archive(old_backend, current=False, retained=retained) as old:
+                    qualification = old[5]
+                    results = root / "rollback-policy.json"
+                    results.write_text(json.dumps({role: {
+                        arch: json.loads((qualification / role / arch.removeprefix("linux/")
+                                          / "policy-result.json").read_bytes())
+                        for arch in sorted(set(HOSTS.values()))
+                    } for role in roles}))
+                    history = (qualification / "unpublished-runtime-pair.json",
+                               qualification / "bundle.jsonl", results)
+            write_backend_archive_request(wire, host, platform, release, previous, backend, root / "qualification",
+                                          archives, history=history)
             return subprocess.run(ssh, stdin=wire, timeout=810, check=False).returncode
 
 
@@ -1016,12 +1038,18 @@ def admission_governance():
 def historical_api_policy(qualification):
     """Recover the original results bound to the verified API pair receipt."""
     pair = json.loads((qualification / "unpublished-runtime-pair.json").read_bytes())
+    return receipt_bound_api_policy(pair, lambda role, platform: json.loads(
+        (qualification / role / platform.removeprefix("linux/") / "policy-result.json").read_bytes()))
+
+
+def receipt_bound_api_policy(pair, read_result):
     historical = {}
     for role, image in pair["images"].items():
         for item in image["platforms"]:
             platform = item["subject"]["platform"]
-            directory = qualification / role / platform.removeprefix("linux/")
-            result = json.loads((directory / "policy-result.json").read_bytes())
+            result = dict(read_result(role, platform))
+            if (role, platform) in historical:
+                raise ValueError("duplicate historical API rollback subject")
             # The candidate archive retains the scan result before the pair's
             # evaluation timestamp. Its original findings must match the receipt.
             result["evaluated_at"] = pair["generated_at"]
@@ -1036,7 +1064,7 @@ def historical_api_policy(qualification):
     return historical
 
 
-def compare_component_risk(previous, candidate, *, observed_at):
+def component_policy():
     governance = admission_governance()
     spec = importlib.util.spec_from_file_location(
         "secpal_component_policy", governance / "scripts/secpal-vulnerability-policy.py",
@@ -1045,7 +1073,81 @@ def compare_component_risk(previous, candidate, *, observed_at):
     spec.loader.exec_module(module)
     policy = module.load_policy(governance / "policies/vulnerability-triage-v1.json")
     reviewed = [module.load_reviewed_vex(path) for path in sorted((governance / "reviewed-vex").glob("*.json"))]
+    return module, policy, reviewed
+
+
+def compare_component_risk(previous, candidate, *, observed_at):
+    module, policy, reviewed = component_policy()
     return module.compare_component_risk(previous, candidate, policy, observed_at=observed_at, reviewed_vex=reviewed)
+
+
+def rollback_findings(result):
+    """Compare exact relevant observations independently of scan run timestamps."""
+    return {
+        json.dumps({
+            "identity": finding["identity"],
+            "disposition": finding["disposition"],
+            "observations": sorted(json.dumps({
+                key: value for key, value in observation.items() if key not in {"observed_at", "scanner_run_id"}
+            }, sort_keys=True) for observation in finding["observations"]),
+        }, sort_keys=True)
+        for finding in result["findings"]
+        if finding["disposition"] != "VEX_ACCEPTED"
+    }
+
+
+def validate_api_rollback_risk(fresh, historical):
+    if fresh.keys() != historical.keys():
+        raise ValueError("incomplete historical API rollback platforms")
+    for key, result in fresh.items():
+        old = historical[key]
+        if (result["subject"] != old["subject"] or result["syft"] != old["syft"]
+                or result["evidence_health"]["state"] != "HEALTHY"
+                or result["gate_state"] not in {"CLEAN", "REVIEW_REQUIRED"}
+                or rollback_findings(result) - rollback_findings(old)):
+            raise ValueError("predecessor API rollback security qualification could not be refreshed")
+
+
+def qualify_guest_rollback(repo, previous, revision, platform, history, record, *, observed_at):
+    """Independently admit the installed native predecessor from protected evidence."""
+    protected_main = git(repo, "rev-parse", "--verify", "refs/remotes/release/main").decode().strip()
+    if not all(re.fullmatch(r"[a-f0-9]{40}", value) for value in (previous, revision, protected_main)):
+        raise ValueError("invalid guest release revision")
+    git(repo, "merge-base", "--is-ancestor", previous, revision)
+    git(repo, "merge-base", "--is-ancestor", revision, protected_main)
+    release = source_release(repo, revision)
+    head = source_release(repo, protected_main)
+    old = Backend.from_source(git(repo, "show", f"{previous}:{RUNTIME_SOURCE}").decode())
+    if datetime.fromisoformat(observed_at) < datetime.fromisoformat(old.expires):
+        raise ValueError("the installed rollback qualification is still current")
+    raw = history["receipt"].encode()
+    if (old.transport != API_ARCHIVE or "sha256:" + hashlib.sha256(raw).hexdigest() != old.pair
+            or record["backend"]["pair"] != old.pair):
+        raise ValueError("historical API qualification differs from the installed pair")
+    pair = json.loads(raw)
+    if (pair["schema_version"] != "1.0.0" or pair["source"]["repository"] != "https://github.com/SecPal/api"
+            or pair["source"]["commit"] != old.source
+            or pair["qualification"] != "SUCCEEDED" or pair["published"] is not False
+            or {role: image["candidate_index_digest"] for role, image in pair["images"].items()}
+            != {"nginx": old.nginx, "php-fpm": old.fpm}):
+        raise ValueError("historical API qualification differs from the protected source")
+    historical = receipt_bound_api_policy(pair, lambda role, arch: history["results"][role][arch])
+    subjects = {(role, arch) for role in ("nginx", "php-fpm") for arch in HOSTS.values()}
+    if historical.keys() != subjects or platform not in HOSTS.values():
+        raise ValueError("incomplete installed API rollback subjects")
+    for role, key in (("nginx", "nginx"), ("php-fpm", "fpm")):
+        subject, = (item["subject"] for item in pair["images"][role]["platforms"]
+                    if item["subject"]["platform"] == platform)
+        running = record["backend"][key]
+        if (running["ref"] != "ghcr.io/secpal/api@" + subject["manifest_digest"]
+                or running["config"] != subject["config_digest"].removeprefix("sha256:")):
+            raise ValueError("historical API qualification differs from the installed native image")
+    evidence = protected_evaluations(repo, head if head.fingerprint == release.fingerprint else release,
+                                     "api", subjects, "installed")
+    module, policy, reviewed = component_policy()
+    fresh = {subject: module.evaluate(dict(item, evaluated_at=observed_at), policy, reviewed_vex=reviewed)
+             for subject, item in evidence.items()}
+    validate_api_rollback_risk(fresh, historical)
 
 
 def admit_component_update(installed, proposed, previous, candidate, *, exposure_unchanged, observed_at):
@@ -1315,6 +1417,12 @@ def health(domain, address, settings, release):
 
 def main():
     try:
+        if len(sys.argv) == 7 and sys.argv[1] == "--qualify-guest-rollback":
+            directory, previous, revision, platform, path = sys.argv[2:]
+            prepared = json.loads(Path(path).read_bytes())
+            qualify_guest_rollback(Path(directory), previous, revision, platform, prepared["history"], prepared["before"],
+                                   observed_at=datetime.now(timezone.utc).isoformat())
+            return 0
         operation, host, platform, revision, fingerprint, old_revision, old_fingerprint = sys.argv[1:]
         release = Release(revision, fingerprint)
         previous = Release(old_revision, old_fingerprint)
@@ -1353,7 +1461,10 @@ def main():
                     return 1
                 try:
                     if backend.transport == API_ARCHIVE:
-                        result = prepare_archived_backend(ssh, host, platform, release, previous, backend)
+                        compatibility = json.loads(git(repo, "show", f"{revision}:config/quadlet/fcos-lab-rollout/"
+                                                        "backend-compatibility.json"))
+                        result = prepare_archived_backend(ssh, host, platform, release, previous, backend, old_backend,
+                                                          compatibility["rollback"] is not None)
                         if result:
                             backend_diagnostic("guest-transport")
                         return result
