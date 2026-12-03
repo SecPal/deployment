@@ -162,7 +162,19 @@ jobs:
         run: |
           set -euo pipefail
           proof="$(mktemp -d "$RUNNER_TEMP/secpal-api-migration.XXXXXXXX")"
-          trap 'rm -rf -- "$proof"' EXIT
+          export SECPAL_REHEARSAL_PODMAN_ROOT="$proof"
+          install -d -m 0700 "$proof/bin" "$proof/net"
+          cat > "$proof/bin/podman" <<'PODMAN'
+          #!/usr/bin/bash
+          set -euo pipefail
+          root=${SECPAL_REHEARSAL_PODMAN_ROOT:?}
+          exec /usr/bin/podman --root "$root/graph" --runroot "$root/run" \
+            --tmpdir "$root/libpod" --network-config-dir "$root/net" "$@"
+          PODMAN
+          chmod 0700 "$proof/bin/podman"
+          export PATH="$proof/bin:$PATH"
+          # The hosted runner disposes of the isolated image store after the job.
+          trap 'rm -rf -- "$proof/result" "$proof/run.log"' EXIT
           fixture="$PWD/tests/fixtures/api-consumption-rehearsal"
           if ! bash "$fixture/run.sh" "$PWD" "$fixture" "$proof/result" > "$proof/run.log" 2>&1; then
             tail -80 "$proof/run.log"

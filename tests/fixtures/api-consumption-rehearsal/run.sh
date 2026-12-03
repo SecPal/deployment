@@ -43,7 +43,7 @@ volumes=()
 network=
 clean() {
   local name
-  for name in "$prefix-http" "$prefix-fpm" "$prefix-general" "$prefix-hash-chain" "$prefix-scheduler" "$db"; do
+  for name in "$prefix-http" "$prefix-fpm" "$prefix-general" "$prefix-hash-chain" "$prefix-scheduler" "$db" "$prefix-network-anchor"; do
     if podman container exists "$name"; then podman rm -f -v "$name" >/dev/null; fi
   done
   if [[ -n $network ]]; then podman network rm "$prefix" >/dev/null; fi
@@ -63,6 +63,9 @@ done
 podman network create --internal --label "io.secpal.migration.rehearsal=$prefix" "$prefix" >/dev/null
 network=$prefix
 base=(--pull=never --http-proxy=false --label "io.secpal.migration.rehearsal=$prefix")
+# Keep the fixture network namespace alive while the source and restore swap.
+podman run -d "${base[@]}" --network "$network" --name "$prefix-network-anchor" \
+  --entrypoint /usr/bin/sleep "$postgres" infinity >/dev/null
 mounts=(
   -v "$prefix-secrets:/run/secpal-secrets"
   -v "$prefix-private:/mnt/secpal-private-storage"
