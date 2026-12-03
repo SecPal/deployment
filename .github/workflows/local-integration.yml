@@ -145,7 +145,7 @@ jobs:
           path: .fcos-schema-evidence
           persist-credentials: false
 
-      - name: Verify restored Lab schema equivalence on native PostgreSQL
+      - name: Verify restored Lab schema equivalence and certificate renewal on native PostgreSQL
         run: |
           set -euo pipefail
           image="$(PYTHONPATH=scripts python3 -c 'from integration_runtime_contract import POSTGRES_FIXTURE; print(POSTGRES_FIXTURE.image)')"
@@ -153,6 +153,7 @@ jobs:
           npm --prefix .fcos-schema-evidence ci --ignore-scripts --no-audit --no-fund
           bash tests/fcos-lab-restored-schema.sh "$image" \
             "$PWD/.fcos-schema-evidence/scripts/secpal-evidence-architecture.py"
+          bash tests/fcos-lab-postgres-tls-native.sh "$image"
 
       - name: Prove disposable rootless runtime native lifecycle
         env:

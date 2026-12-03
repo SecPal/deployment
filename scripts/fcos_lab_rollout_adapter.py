@@ -1013,6 +1013,29 @@ def admission_governance():
     return governance
 
 
+def historical_api_policy(qualification):
+    """Recover the original results bound to the verified API pair receipt."""
+    pair = json.loads((qualification / "unpublished-runtime-pair.json").read_bytes())
+    historical = {}
+    for role, image in pair["images"].items():
+        for item in image["platforms"]:
+            platform = item["subject"]["platform"]
+            directory = qualification / role / platform.removeprefix("linux/")
+            result = json.loads((directory / "policy-result.json").read_bytes())
+            # The candidate archive retains the scan result before the pair's
+            # evaluation timestamp. Its original findings must match the receipt.
+            result["evaluated_at"] = pair["generated_at"]
+            canonical = json.dumps(result, sort_keys=True, separators=(",", ":")).encode()
+            if ("sha256:" + hashlib.sha256(canonical).hexdigest() != item["policy_sha256"]
+                    or result["subject"] != {"platform": platform, "oci_digest": item["subject"]["manifest_digest"]}
+                    or result["syft"]["spdx_digest"] != item["sbom_sha256"]
+                    or result["evidence_health"]["state"] != "HEALTHY"
+                    or result["gate_state"] not in {"CLEAN", "REVIEW_REQUIRED"}):
+                raise ValueError("historical API policy result differs from the signed qualification")
+            historical[role, platform] = result
+    return historical
+
+
 def compare_component_risk(previous, candidate, *, observed_at):
     governance = admission_governance()
     spec = importlib.util.spec_from_file_location(

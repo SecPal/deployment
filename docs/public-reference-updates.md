@@ -30,8 +30,12 @@ under the same directory. The pinned GitHub CLI performs bounded read-only
 metadata and exact OCI ZIP requests as the existing unprivileged artifact
 account using its existing GitHub authentication. Root validates protected
 refs, verifies the observed ZIP digest and signed publisher evidence, and
-makes the activation decision. An unchanged release needs one current
-protected Deployment head read per timer run.
+makes the activation decision. An unchanged release with its signed API
+qualification already retained needs one current protected Deployment head
+read per timer run. The service retains the original signed API qualification
+in its root-owned state directory and verifies it again when it needs the
+installed predecessor. GitHub Actions artifact expiry does not extend an
+admission or erase the retained proof.
 The service keeps temporary downloads private. It stages only the verified OCI
 archive in its systemd runtime directory so the existing rootless Podman mount
 namespace can open it. systemd removes the directory when the service stops.
@@ -59,7 +63,14 @@ lock covers the one-shot migration against the exact staged PHP-FPM image.
 The migration role is enabled only for that operation. Its login and temporary
 credentials are retired before the application starts. Automatic image
 rollback requires a qualified database state and leaves an applied migration
-in place. An unrecognized partial schema change requires recovery.
+in place. If the predecessor's recorded deadline has elapsed, the protected
+component comparison must still revalidate its scanner evidence for the
+same signed manifests and SPDX subjects. Actionable, new, or materially
+changed predecessor findings outside an applicable VEX decision block
+routine rollback. The comparison uses the original policy results authenticated
+by the signed pair receipt. The original deadline and signed evidence remain
+intact. An unrecognized partial schema
+change requires recovery.
 The browser-facing check uses the
 reference's same origin, verifies host-only cookies, and exercises login,
 organization access, and logout. Enroll the existing read-only frontend mount
