@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import importlib.util
+from io import StringIO
 import sys
 import unittest
 from pathlib import Path
@@ -77,6 +79,20 @@ class FakeClient:
 
 
 class RockyJanitorTests(unittest.TestCase):
+    def test_inventory_counts_only_admissible_names_by_ttl(self) -> None:
+        active = resource("instance", {**LABELS, "github_run_id": "23456",
+                                       "created_at": "1800010500", "expires_at": "1800011200"})
+        active["name"] = "sprk-23456-1-instance"
+        client = FakeClient({"instance": [active, resource("instance"),
+                                         {"name": "sprk-34567-2-instance"},
+                                         {"name": "sprk-unrelated-instance"}]})
+        output = StringIO()
+        with redirect_stdout(output):
+            cleaned = MODULE.cleanup_expired(client, NOW, False)
+        self.assertEqual([("instance", "sprk-12345-1-instance")], cleaned)
+        self.assertEqual([], client.deleted)
+        self.assertIn("instance owned_unexpired=1 owned_expired=1 unverified_test_names=1", output.getvalue())
+
     def test_exact_expired_bundle_deletes_in_dependency_order(self) -> None:
         resources = {component: [resource(component)] for component in MODULE.DELETE_ORDER}
         client = FakeClient(resources)
