@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import importlib.util
+from io import StringIO
 import sys
 import unittest
 from pathlib import Path
@@ -88,6 +90,21 @@ class GCPJanitorTests(unittest.TestCase):
         client = FakeClient({"instances": [self.resource("instance")]})
         deleted = self.janitor.cleanup_expired(client, now=1_700_002_000, apply=False)
         self.assertEqual([("instances", "spci-12345-2-instance")], deleted)
+        self.assertEqual([], client.deleted)
+
+    def test_inventory_distinguishes_unattached_and_unverified_disks(self) -> None:
+        attached = self.resource("disk", expires_at="1700002001")
+        attached["users"] = ["instance"]
+        detached = self.resource("disk", expires_at="1700002001")
+        detached["name"] = "spci-23456-2-disk"
+        detached["labels"]["github_run_id"] = "23456"
+        client = FakeClient({"disks": [attached, detached, {"name": "spci-34567-3-disk"},
+                                      {"name": "spci-unrelated"}]})
+        output = StringIO()
+        with redirect_stdout(output):
+            self.assertEqual([], self.janitor.cleanup_expired(client, now=1_700_002_000, apply=True))
+        self.assertIn("disks owned_unexpired=2 owned_expired=0 unverified_test_names=1 "
+                      "owned_unattached_disks=1", output.getvalue())
         self.assertEqual([], client.deleted)
 
     def test_unexpired_resource_is_ignored(self) -> None:

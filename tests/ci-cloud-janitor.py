@@ -80,12 +80,17 @@ class DigitalOceanJanitorTests(unittest.TestCase):
         client = FakeClient([
             {"id": 77, "name": "spci-12345-2", "tags": self.tags(expires=1_700_002_001)},
             {"id": 78, "name": "spci-88888-1", "tags": []},
-            {"id": 79, "name": "other", "tags": []},
+            {"id": 79, "name": "spci-not-an-attempt", "tags": []},
+            {"id": 80, "name": "spci-12345-2", "tags": [
+                tag.replace("1700001000", "1700002010")
+                for tag in self.tags(expires=1_700_002_811)
+            ]},
+            {"id": 81, "name": "other", "tags": []},
         ])
         output = StringIO()
         with redirect_stdout(output):
             self.assertEqual([], self.janitor.cleanup_expired(client, now=1_700_002_000, apply=True))
-        self.assertIn("owned_unexpired=1 owned_expired=0 unverified_test_names=1", output.getvalue())
+        self.assertIn("owned_unexpired=1 owned_expired=0 unverified_test_names=2", output.getvalue())
         self.assertEqual([], client.deleted)
 
     def test_unexpired_droplet_is_ignored(self) -> None:

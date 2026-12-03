@@ -22,8 +22,8 @@ from typing import Any
 API_ROOT = "https://compute.googleapis.com/compute/v1"
 PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 ZONE = "europe-west3-a"
-RUN_ID = re.compile(r"^[1-9][0-9]{0,19}$")
-RUN_ATTEMPT = re.compile(r"^[1-9][0-9]{0,2}$")
+RUN_ID = re.compile(r"[1-9][0-9]{0,19}")
+RUN_ATTEMPT = re.compile(r"[1-9][0-9]{0,2}")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 EPOCH = re.compile(r"^[1-9][0-9]{9}$")
 RESOURCE_ID = re.compile(r"^[1-9][0-9]{0,29}$")
@@ -190,10 +190,12 @@ def cleanup_expired(client: Any, now: int, apply: bool) -> list[tuple[str, str]]
         raise JanitorError("janitor clock is outside the supported epoch")
     expired: list[Candidate] = []
     for kind in RESOURCE_KINDS:
+        name_pattern = rf"spci-{RUN_ID.pattern}-{RUN_ATTEMPT.pattern}-{kind[:-1]}"
         inventory = [resource for resource in client.list_resources(kind)
-                     if str(resource.get("name", "")).startswith("spci-")]
+                     if re.fullmatch(name_pattern, str(resource.get("name", "")))]
         owned = [(candidate, resource) for resource in inventory
-                 if (candidate := owned_candidate(kind, resource)) is not None]
+                 if (candidate := owned_candidate(kind, resource)) is not None
+                 and int(dict(candidate.labels)["created_at"]) <= now]
         due = [candidate for candidate, _ in owned if int(dict(candidate.labels)["expires_at"]) <= now]
         unattached = sum(kind == "disks" and not resource.get("users") for _, resource in owned)
         print(f"GCP TTL inventory {kind} owned_unexpired={len(owned) - len(due)} "

@@ -25,8 +25,8 @@ API_ROOT = "https://compute.googleapis.com/compute/v1"
 PROJECT = "secpal-dev"
 REGION = "europe-west3"
 ZONE = "europe-west3-a"
-RUN_ID = re.compile(r"^[1-9][0-9]{0,19}$")
-RUN_ATTEMPT = re.compile(r"^[1-9][0-9]{0,2}$")
+RUN_ID = re.compile(r"[1-9][0-9]{0,19}")
+RUN_ATTEMPT = re.compile(r"[1-9][0-9]{0,2}")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 EPOCH = re.compile(r"^[1-9][0-9]{9}$")
 LABEL_KEYS = {
@@ -415,12 +415,13 @@ def cleanup_expired(client: Any, now: int, apply: bool) -> list[tuple[str, str]]
         owned = 0
         expired = 0
         unverified = 0
+        name_pattern = rf"sprk-{RUN_ID.pattern}-{RUN_ATTEMPT.pattern}-{component}"
         for resource in client.list_component(component):
             name = resource.get("name")
-            if not isinstance(name, str) or re.fullmatch(rf"sprk-.+-{component}", name) is None:
+            if not isinstance(name, str) or re.fullmatch(name_pattern, name) is None:
                 continue
             candidate = owned_candidate(component, resource)
-            if candidate is None:
+            if candidate is None or now < int(dict(candidate.labels)["created_at"]):
                 unverified += 1
                 continue
             owned += 1
