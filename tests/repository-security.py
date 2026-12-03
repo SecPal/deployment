@@ -228,7 +228,7 @@ class RepositorySecurityTests(unittest.TestCase):
                 commands = install["run"].replace("\\\n", " ").splitlines()
                 command, = [shlex.split(line) for line in commands if line.startswith("python -m pip install")]
                 options = ["--only-binary=:all:"]
-                if inventory in ("quality", "integration"):
+                if inventory == "quality":
                     options = ["--build-constraint", "requirements/build/requirements.txt"]
                 self.assertEqual(command, [
                     "python", "-m", "pip", "install", "--disable-pip-version-check", "--no-deps",
@@ -241,7 +241,7 @@ class RepositorySecurityTests(unittest.TestCase):
             "schema": None,
             "qualification": "schema",
             "quality": "qualification",
-            "integration": "quality",
+            "integration": None,
             "build": None,
         }
         paths = set((ROOT / "requirements").glob("*/requirements.txt"))
