@@ -40,7 +40,7 @@ case "${subject_path##*/}" in
     ;;
   frontend-image-index.json)
     image_kind=FRONTEND
-    source_commit='d1c5b82f9f07ce4fb6bdac2054eeaa70149e2e38'
+    source_commit='f120d994fd2546486f9bee16557f752c2c841b0b'
     repository='SecPal/frontend'
     workflow='SecPal/frontend/.github/workflows/publish-container.yml'
     bundle_name='frontend-attestation.json'

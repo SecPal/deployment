@@ -495,7 +495,7 @@ class QuadletContract(unittest.TestCase):
         )
         self.assertEqual(
             combined.count(
-                "Image=ghcr.io/secpal/frontend@sha256:d893b3b5fc3861485f56460e85ba29e7e221cda0a729a192d3749c4c85a7342f"
+                f"Image=ghcr.io/secpal/frontend@{FRONTEND_DIGEST}"
             ),
             1,
         )
