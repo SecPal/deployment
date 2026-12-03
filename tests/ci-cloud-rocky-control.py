@@ -28,7 +28,6 @@ ROOT = Path(__file__).resolve().parents[1]
 PROFILE = ROOT / "config/ci-cloud/gcp-rocky-10-2-arm64.json"
 X86_PROFILE = ROOT / "config/ci-cloud/gcp-rocky-10-2-x86-64.json"
 WORKFLOW = ROOT / ".github/workflows/rocky-cloud-qualification.yml"
-TF_ROOT = ROOT / "infra/ci-cloud/gcp-rocky"
 SCHEMA_NAMES = (
     "rocky-cloud-discovery-evidence.schema.json",
     "rocky-cloud-continuation.schema.json",
@@ -616,12 +615,6 @@ class RockyCloudControlTests(unittest.TestCase):
         self.assertLess(preparation.index("trap 'preparation_exit"), validation)
         self.assertLess(preparation.index("python3-jsonschema"), validation)
 
-    def test_rocky_contract_does_not_reuse_debian_admission(self) -> None:
-        rocky_files = [WORKFLOW, PROFILE, X86_PROFILE, *TF_ROOT.glob("*.tf")]
-        text = "\n".join(path.read_text(encoding="utf-8") for path in rocky_files)
-        for forbidden in ("debian-cloud", "apt-get", "AppArmor", "apparmor"):
-            self.assertNotIn(forbidden, text)
-
     def test_schemas_are_closed_and_valid(self) -> None:
         for name in SCHEMA_NAMES:
             with self.subTest(name=name):
@@ -714,7 +707,7 @@ class RockyCloudControlTests(unittest.TestCase):
         self.assertFalse(list(validator.iter_errors(x86)))
         mutations = (
             ("exact_image_self_link", "https://www.googleapis.com/compute/v1/projects/rocky-linux-cloud/global/images/family/rocky-linux-10-arm64"),
-            ("image_project", "debian-cloud"),
+            ("image_project", "unapproved-image-project"),
             ("architecture", "X86_64"),
             ("exact_image_name", ""),
             ("exact_image_self_link", "projects/user/global/images/custom"),

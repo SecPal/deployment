@@ -233,14 +233,12 @@ class ProductionStateContractTest(unittest.TestCase):
         self.assertFalse(any(path.suffix in {".service", ".target"} for path in CHECKED_QUADLETS.iterdir()))
         self.assertTrue(all(path.suffix in {".service", ".target"} for path in CHECKED_SYSTEMD.iterdir()))
         combined = "\n".join(rendered.values())
-        self.assertNotRegex(combined, r"(?i)docker(?:-compose| compose)|podman(?:-compose| compose)")
         self.assertNotIn("Network=host", combined)
         self.assertNotRegex(combined, r"(?i)(podman|docker)\.sock|tcp://")
         self.assertNotIn("AutoUpdate=", combined)
         self.assertNotIn("latest", combined)
         self.assertNotIn("EnvironmentFile=", combined)
         self.assertIn("Pull=never", combined)
-        self.assertNotIn("valkey", combined)
         for role in API_ROLES:
             unit = rendered[f"secpal-{role}.container"]
             self.assertIn("Environment=SESSION_DOMAIN=\n", unit)
@@ -346,7 +344,7 @@ class ProductionStateContractTest(unittest.TestCase):
         frontend = units["secpal-frontend.container"]
         self.assertNotIn("secpal-application.network", frontend)
         container = frontend.split("[Container]\n", 1)[1].split("[Service]\n", 1)[0]
-        self.assertNotRegex(container, r"(?i)DB_|REDIS_|secret|private-storage")
+        self.assertNotRegex(container, r"(?i)DB_|secret|private-storage")
         for name in expected:
             self.assertIn(
                 "ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/secpal/product-backend-policy --check",

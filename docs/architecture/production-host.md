@@ -231,8 +231,8 @@ its ancestors, unit files, and drop-ins are administrator-owned; the service
 account can read and traverse them but cannot write, replace, or redirect them.
 
 Admission rejects a writable file or parent, symlinks, an alternate untrusted
-search path, a writable search-path configuration, Docker Compose, Podman
-Compose, `AutoUpdate=`, mutable image names, opportunistic pulls, host network,
+search path, a writable search-path configuration, `AutoUpdate=`, mutable image
+names, opportunistic pulls, host networking,
 privileged configuration, or `label=disable`. Images are fully qualified and
 digest-only, and production Quadlets use `Pull=never` after separate image
 verification and staging.

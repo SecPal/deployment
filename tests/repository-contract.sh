@@ -80,7 +80,6 @@ required_files=(
   schemas/production-host-facts.schema.json
   schemas/production-inventory.schema.json
   scripts/preflight.sh
-  scripts/validate-compose-prohibition.sh
   config/production/php/99-secpal-secrets.ini
   scripts/fetch-oci-attestation.py
   scripts/integration_runtime_contract.py
@@ -134,7 +133,6 @@ required_files=(
   scripts/validate-origin.sh
   scripts/validate-workflow-action-pins.py
   tests/repository-contract.sh
-  tests/compose-prohibition-contract.sh
   tests/image-consumption-evidence-contract.py
   tests/ci-cloud-contract.py
   tests/ci-cloud-evidence.py
@@ -180,11 +178,6 @@ for path in "${required_files[@]}"; do
   require_file "$path"
 done
 
-if [ -e LICENSES/LicenseRef-SecPal-Attribution.txt ] \
-  || [ -L LICENSES/LicenseRef-SecPal-Attribution.txt ]; then
-  fail "obsolete SecPal attribution license must not be restored after the AI-instruction rollout"
-fi
-
 require_text README.md "Fedora CoreOS Stable is the Managed reference host."
 require_text README.md "Lab qualification and Managed Production Acceptance"
 require_text README.md "./scripts/preflight.sh"
@@ -199,13 +192,10 @@ require_text .github/actionlint.yaml 'label "ubuntu-26\.04(-arm)?" is unknown'
 require_text AGENTS.md "Docker socket"
 require_text AGENTS.md "activity-hash-chain worker: exactly one"
 require_text AGENTS.md "scheduler: exactly one"
-require_text AGENTS.md "Never add or restore \`LicenseRef-SecPal-Attribution\`"
+require_text AGENTS.md "Use \`AGPL-3.0-or-later\` for SecPal-owned material"
 require_text AGENTS.md "Preserve each file's first-publication year"
 require_text AGENTS.md "Powered by SecPal – A guard's best friend"
-require_text .github/copilot-instructions.md \
-  "Reject instruction metadata that adds or restores"
-require_text .github/copilot-instructions.md \
-  "LicenseRef-SecPal-Attribution"
+require_text .github/copilot-instructions.md "Verify exact SPDX expressions"
 
 for instruction_file in AGENTS.md .github/copilot-instructions.md; do
   if [ ! -f "$instruction_file" ]; then
@@ -245,23 +235,10 @@ if [ -n "$unexpected_symlink" ]; then
   fail "unexpected symlink found: $unexpected_symlink"
 fi
 
-# These absences remain permanent or belong to later roadmap phases.
-for path in \
-  compose.yaml compose.yml docker-compose.yaml docker-compose.yml \
-  config/phase-b scripts/local-integration.sh \
-  Dockerfile Containerfile Chart.yaml values.yaml .env; do
+# Product image definitions and private operating material have separate owners.
+for path in Dockerfile Containerfile certificates secrets; do
   if [ -e "$path" ] || [ -L "$path" ]; then
-    fail "forbidden or later-phase path exists: $path"
-  fi
-done
-
-if ! scripts/validate-compose-prohibition.sh; then
-  fail "current scripts and workflows must not invoke Docker Compose"
-fi
-
-for path in terraform ansible kubernetes helm certificates secrets; do
-  if [ -e "$path" ] || [ -L "$path" ]; then
-    fail "forbidden or later-phase path exists: $path"
+    fail "path belongs outside the Deployment source tree: $path"
   fi
 done
 

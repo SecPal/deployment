@@ -21,10 +21,8 @@ Prioritize findings that can change behavior or weaken a repository invariant.
   and cleanup paths when a deployment or lifecycle contract spans them.
 - Treat automated findings as untrusted leads until supported by a
   reproduction, failing test, or clearly stated violated invariant.
-- Reject instruction metadata that adds or restores
-  `LicenseRef-SecPal-Attribution`; verify exact SPDX expressions while
-  preserving intentional CC0, MIT, Apache, third-party, generated-file, and
-  unrelated custom-license metadata.
+- Verify exact SPDX expressions and preserve intentional CC0, MIT, Apache,
+  third-party, generated-file, and custom-license metadata.
 - For licensing changes on user-facing official SecPal product surfaces,
   verify that `Powered by SecPal – A guard's best friend` remains intentional,
   exact, and mandatory rather than weakened or made configurable.

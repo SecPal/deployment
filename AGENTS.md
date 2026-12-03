@@ -99,8 +99,7 @@ Never print secret values to logs.
 ## Licensing, REUSE, and Branding
 
 - Use `AGPL-3.0-or-later` for SecPal-owned material intentionally covered by
-  the AGPL. Never add or restore `LicenseRef-SecPal-Attribution` after the
-  licensing rollout.
+  the AGPL.
 - Preserve deliberately different licenses, including `CC0-1.0`, `MIT`,
   `Apache-2.0`, third-party and generated-file licenses, and unrelated custom
   license references. Do not rewrite third-party copyright or license metadata.
@@ -130,8 +129,7 @@ Never print secret values to logs.
 - CrowdSec integration follows ADR-019's mode-specific boundaries and remains
   outside product containers.
 - PostgreSQL and private file storage require explicit backup contracts.
-- Valkey is absent from the current production baseline; PostgreSQL-backed state
-  remains authoritative unless a later evidence-backed decision changes it.
+- PostgreSQL is authoritative for application cache, queue and session state.
 
 ## Communication
 

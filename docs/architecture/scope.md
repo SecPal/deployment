@@ -88,8 +88,8 @@ or health check. The general worker remains independently scalable.
 ## Current disposable integration
 
 [`scripts/quadlet-integration.py`](../../scripts/quadlet-integration.py) renders
-the closed no-Valkey topology using rootless Podman, native Quadlet, and a
-systemd user target. Product images pass reviewed digest and publisher gates
+the closed PostgreSQL-backed topology using rootless Podman, native Quadlet, and
+a systemd user target. Product images pass reviewed digest and publisher gates
 before execution and start with `Pull=never`. The loopback HAProxy fixture
 uses the shared origin routing and synthetic TLS for browser integration.
 
