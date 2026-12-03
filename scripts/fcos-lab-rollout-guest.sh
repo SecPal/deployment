@@ -557,7 +557,11 @@ verify_backend() {
 verify_archived_backend() {
     local publisher=$1 pair=$2 nginx=$3 fpm=$4 expires=$5 role component index native
     local start deadline now
-    decode_backend_evidence receipt bundle.jsonl source-security.json &&
+    local -a proof_files=(receipt bundle.jsonl source-security.json)
+    if [[ $request_transport == 'oci-archive-v1 rollback' ]]; then
+        proof_files+=(previous-receipt previous-bundle.jsonl previous-policy.json)
+    fi
+    decode_backend_evidence "${proof_files[@]}" &&
         [[ $(sha256sum < "$scratch/receipt") == "${pair#sha256:}  -" ]] &&
         verify_signature "$scratch/receipt" "$scratch/bundle.jsonl" "$publisher" api &&
         verify_signature "$scratch/source-security.json" "$scratch/bundle.jsonl" "$publisher" api || return 1
@@ -619,7 +623,7 @@ pull_archived_child() {
 
 pull_backend_child() {
     local role=$1 ref=$2
-    if [[ $request_transport == oci-archive-v1 ]]; then
+    if [[ $request_transport == oci-archive-v1 || $request_transport == 'oci-archive-v1 rollback' ]]; then
         pull_archived_child "$role" "$api_image"
     else
         runtime env DOCKER_CONFIG="$scratch" podman pull --quiet \
@@ -779,11 +783,32 @@ backend_compatibility() {
         validate_backend_compatibility "$evidence" "$1" "$2" "$schema" "$ledger"
 }
 
+verify_backend_rollback_refresh() {
+    local prepared=$1 old_revision=$2 tool source
+    # Root's installed verifier and its imports must match this protected release.
+    for source in fcos_lab_rollout_adapter.py fcos_lab_rollout.py image_attestation_runtime.py fcos-lab-release-paths.txt; do
+        tool="$peer/$source"
+        [[ -f $tool && ! -L $tool && $(stat -c '%u %g %a' -- "$tool") == '0 0 644' ]] &&
+            cmp -s "$tool" <(git_object show "$revision:scripts/$source") || return 1
+    done
+    jq -e '(.history | type) == "object"' <<< "$prepared" >/dev/null || return 1
+    # Prepare has fetched main already. During activation reuse the same protected
+    # snapshot for an immediate rollback while rechecking the evidence at use.
+    if [[ $operation != prepare && ${rollback_head_loaded:-false} == false ]]; then
+        refresh || return 1
+        rollback_head_loaded=true
+    fi
+    printf '%s\n' "$prepared" > "$scratch/rollback-qualification.json" &&
+        env -i PATH=/usr/bin:/bin LC_ALL=C timeout 60 \
+            "$peer/policy-venv/bin/python3" -I -B "$peer/fcos_lab_rollout_adapter.py" --qualify-guest-rollback \
+            "$store/release.git" "$old_revision" "$revision" "$platform" "$scratch/rollback-qualification.json"
+}
+
 backend_rollback_admitted() {
     local expires
     jq -e '.rollback == true' <<< "$1" >/dev/null &&
         expires=$(backend_field "$2" API_VEX_EXPIRES_AT '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z') &&
-        backend_expiry "$expires"
+        { backend_expiry "$expires" || verify_backend_rollback_refresh "$1" "$2"; }
 }
 
 qualified_backend_database() {
@@ -829,7 +854,7 @@ validate_backend_quadlets() {
 
 prepare_backend() {
     local installed=$1 pins=$2 old_pins=$3 publisher pair nginx fpm expires snapshot component ref config old before after helper rollback
-    local migration=null postgres=null
+    local migration=null postgres=null history=null
     local -a values previous_values
     mapfile -t values <<< "$pins"
     mapfile -t previous_values <<< "$old_pins"
@@ -853,10 +878,25 @@ prepare_backend() {
             postgres=$(backend_step database-snapshot backend_postgres_identity) || return 1
         rollback=true
     fi
-    if [[ $request_transport == oci-archive-v1 ]]; then
-        [[ $(backend_field "$revision" API_TRANSPORT 'oci-archive-v1') == "$request_transport" ]] &&
+    if [[ $request_transport == oci-archive-v1 || $request_transport == 'oci-archive-v1 rollback' ]]; then
+        backend_field "$revision" API_TRANSPORT 'oci-archive-v1' >/dev/null &&
             backend_step pair-proof verify_archived_backend "$publisher" "$pair" "$nginx" "$fpm" "$expires" &&
             backend_step native-image receive_archived_backend || return 1
+        if [[ $request_transport == 'oci-archive-v1 rollback' ]]; then
+            [[ $rollback == true &&
+                $(backend_field "$previous" API_TRANSPORT 'oci-archive-v1') == oci-archive-v1 &&
+                $(sha256sum < "$scratch/previous-receipt") == "${previous_values[1]#sha256:}  -" ]] &&
+                backend_step pair-proof verify_signature \
+                    "$scratch/previous-receipt" "$scratch/previous-bundle.jsonl" "${previous_values[0]}" api || return 1
+            if [[ -n $hotfix_source && ${previous_values[0]} == "$hotfix_source" ]]; then
+                backend_step pair-proof verify_signature \
+                    "$scratch/previous-receipt" "$scratch/previous-bundle.jsonl" "${previous_values[0]}" api hotfix || return 1
+            fi
+            jq -cn --rawfile receipt "$scratch/previous-receipt" --slurpfile results "$scratch/previous-policy.json" \
+                'select(($results | length) == 1) | {receipt:$receipt,results:$results[0]}' > "$scratch/history" &&
+                [[ -s $scratch/history ]] || return 1
+            history=$(cat "$scratch/history")
+        fi
     else
         if backend_field "$revision" API_TRANSPORT 'oci-archive-v1' >/dev/null; then return 1; fi
         backend_step pair-proof verify_backend "$publisher" "$pair" "$nginx" "$fpm" || return 1
@@ -895,11 +935,18 @@ prepare_backend() {
         '.revision=$revision | .fingerprint=$fingerprint | .backend=($images+{pair:$pair,expires:$expires})' <<< "$installed") &&
         backend_step quadlet-validation validate_backend_quadlets "$candidate" &&
         same_backend_database "$snapshot" || return 1
-    save prepared.json "$(jq -cn --argjson before "$installed" --argjson next "$candidate" \
+    local prepared
+    printf '%s\n' "$history" > "$scratch/history"
+    prepared=$(jq -cn --argjson before "$installed" --argjson next "$candidate" \
         --arg database "$snapshot" --arg helper "$helper" --argjson rollback "$rollback" \
-        --argjson migration "$migration" --arg postgres "$postgres" \
+        --argjson migration "$migration" --arg postgres "$postgres" --slurpfile history "$scratch/history" \
         '{before:$before,next:$next,database:$database,helper:$helper,rollback:$rollback}
-         + (if $migration == null then {} else {migration:$migration,postgres:$postgres} end)')"
+         + (if $migration == null then {} else {migration:$migration,postgres:$postgres} end)
+         + (if $history[0] == null then {} else {history:$history[0]} end)') || return 1
+    if [[ $rollback == true ]]; then
+        backend_step rollback-compatibility backend_rollback_admitted "$prepared" "$previous" || return 1
+    fi
+    save prepared.json "$prepared"
 }
 
 backend_helper_hash() {
@@ -979,9 +1026,13 @@ run_backend_migration() (
 )
 
 switch_backend() {
-    local record=$1 migration_proof=${2:-} role ref service untouched expires fpm_ref source
+    local record=$1 migration_proof=${2:-} rollback_proof=${3:-}
+    local role ref service untouched expires fpm_ref source
     local -a services=()
-    if jq -e 'has("backend")' <<< "$record" >/dev/null; then
+    if [[ -n $rollback_proof ]]; then
+        [[ $(jq -ec '.before' <<< "$rollback_proof") == "$record" ]] &&
+            backend_rollback_admitted "$rollback_proof" "$(jq -er .revision <<< "$record")" || return 1
+    elif jq -e 'has("backend")' <<< "$record" >/dev/null; then
         expires=$(jq -er .backend.expires <<< "$record") && backend_expiry "$expires" || return 1
     fi
     for role in "${backend_roles[@]}"; do
@@ -1065,7 +1116,7 @@ prepare() {
 read_request() {
     local first line
     IFS= read -r -n 1025 -t 8 first && ((${#first} <= 1024)) || return 1
-    if [[ $first == oci-archive-v1 || $first == "oci-archive-v1 frontend" ]]; then
+    if [[ $first == oci-archive-v1 || $first == "oci-archive-v1 frontend" || $first == "oci-archive-v1 rollback" ]]; then
         request_transport=$first
         IFS= read -r -n 1025 -t 8 first && ((${#first} <= 1024)) || return 1
     fi
@@ -1073,7 +1124,10 @@ read_request() {
     if [[ $request_transport != registry ]]; then
         [[ $operation == prepare ]] || return 1
         local i consumed=0 row_count=3
-        if [[ $request_transport == "oci-archive-v1 frontend" ]]; then row_count=4; fi
+        case "$request_transport" in
+            "oci-archive-v1 frontend") row_count=4 ;;
+            "oci-archive-v1 rollback") row_count=6 ;;
+        esac
         for ((i=0; i<row_count; i++)); do
             IFS= read -r -n 2097153 -t 8 line || return 1
             consumed=$((consumed + ${#line} + 1))
@@ -1083,7 +1137,7 @@ read_request() {
         IFS=' ' read -r -n 64 -t 8 archive_nginx_size archive_fpm_size || return 1
         [[ $archive_nginx_size =~ ^[1-9][0-9]{0,8}$ ]] &&
             ((archive_nginx_size <= archive_max)) || return 1
-        if [[ $request_transport == oci-archive-v1 ]]; then
+        if [[ $request_transport == oci-archive-v1 || $request_transport == 'oci-archive-v1 rollback' ]]; then
             [[ $archive_fpm_size =~ ^[1-9][0-9]{0,8}$ ]] && ((archive_fpm_size <= archive_max))
         else
             [[ -z $archive_fpm_size ]]
@@ -1199,9 +1253,8 @@ main() {
                     if ! switch_backend "$next" "$migration_proof"; then
                         qualified_backend_database "$prepared" "$database" ||
                             same_backend_database "$database" || deny
-                        backend_step rollback-compatibility backend_rollback_admitted "$prepared" "$previous" || deny
                         [[ $(sql "SELECT NOT rolcanlogin FROM pg_roles WHERE rolname='secpal_poc_migrate'") == t ]] || deny
-                        switch_backend "$before" || deny
+                        backend_step rollback-compatibility switch_backend "$before" "" "$prepared" || deny
                         deny
                     fi
                 fi
@@ -1217,9 +1270,8 @@ main() {
             rollback)
                 [[ $installed == "$before" ]] || deny
                 if ! matches "$before"; then
-                    backend_step rollback-compatibility backend_rollback_admitted "$prepared" "$previous" || deny
                     matches "$next" || deny
-                    switch_backend "$before" || deny
+                    backend_step rollback-compatibility switch_backend "$before" "" "$prepared" || deny
                 fi
                 backend_step guest-health health "$before" || deny
                 qualified_backend_database "$prepared" "$database" ||
